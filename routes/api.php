@@ -32,6 +32,7 @@ use App\Http\Controllers\DatabaseAdminController;
 use App\Http\Controllers\DiaFestivoController;
 use App\Http\Controllers\AutorizacionSupervisorController;
 use App\Http\Controllers\CarteraAjusteController;
+use App\Http\Controllers\CorteSabadoController;
 use App\Http\Controllers\FlujoConceptoController;
 use App\Http\Controllers\AdjudicacionController;
 use App\Http\Controllers\ArqueoCajaController;
@@ -228,6 +229,12 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::post('cierre-diario/regresar', [CierreDiarioController::class, 'regresarCierre'])
         ->middleware('role:Administrador')
         ->name('cierre-diario.regresar');
+
+    // Corte de Sábado (Salida semanal Domingo -> Sábado de Almacenaje y Recargos)
+    Route::get('cierre-diario/corte-sabado/preview', [CorteSabadoController::class, 'preview'])
+        ->middleware('role_or_permission:Administrador|cierre diario|ver caja');
+    Route::post('cierre-diario/corte-sabado/ejecutar', [CorteSabadoController::class, 'ejecutar'])
+        ->middleware(['cierre.diario', 'role_or_permission:Administrador|cierre diario|realizar movimientos caja']);
 
     Route::get('/ventas-joyeria/nota/{folio}', [VentaJoyeriaController::class, 'buscarNota']);
     Route::get('/ventas-joyeria/siguiente-folio', [VentaJoyeriaController::class, 'siguienteFolio']);
