@@ -23,6 +23,7 @@ class Boleta extends Model
         'periodo',
         'pagos',
         'prestamo',
+        'prestamo_original',
         'valor_comercial',
         'p_interes',
         'comision',
@@ -33,6 +34,7 @@ class Boleta extends Model
         'fecha_boleta',
         'fecha_vencimiento',
         'estatus',
+        'aceptar_pago_facil',
         'cotizacion_valor',
         'numero_pagos',
         'motivo_cancelacion',
@@ -44,6 +46,8 @@ class Boleta extends Model
         'fecha_boleta'      => 'date',
         'fecha_vencimiento' => 'date',
         'prestamo'          => 'decimal:2',
+        'prestamo_original' => 'decimal:2',
+        'aceptar_pago_facil' => 'boolean',
         'valor_comercial'   => 'decimal:2',
         'comision'          => 'decimal:2',
         'iva_comision'      => 'decimal:2',
@@ -118,6 +122,34 @@ class Boleta extends Model
     public function reporteActivo()
     {
         return $this->hasOne(BoletaReporte::class)->where('activo', true);
+    }
+
+    public function plazos()
+    {
+        return $this->hasMany(BoletaPlazo::class);
+    }
+
+    public function plazoActivo()
+    {
+        return $this->hasOne(BoletaPlazo::class)
+            ->where('estatus', 'A')
+            ->whereDate('fecha_plazo', '>=', now()->toDateString())
+            ->latest('fecha_plazo');
+    }
+
+    public function abonitos()
+    {
+        return $this->hasMany(Abonito::class);
+    }
+
+    public function abonitosPendientes()
+    {
+        return $this->hasMany(Abonito::class)->where('estatus', 'NO');
+    }
+
+    public function boletaPagos()
+    {
+        return $this->hasMany(BoletaPago::class, 'boleta_id')->orderBy('num_pago', 'asc');
     }
 
     // ── Helpers ─────────────────────────────────────────────────

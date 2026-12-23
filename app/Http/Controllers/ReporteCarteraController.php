@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\TipoMovimientoPago;
 use App\Models\SucursalConfig;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -22,8 +23,8 @@ class ReporteCarteraController extends Controller
         // --- BLOQUE 1: RESUMEN (HOJA 1) ---
         $p_nuevos = DB::table('boletas')
             ->whereDate('fecha_boleta', $fecha)
-            ->where('estatus', '!=', 'ANULADO')
-            ->selectRaw('COUNT(*) as cantidad, SUM(prestamo) as monto')
+            ->whereNotIn('estatus', ['ANULADO', 'CA'])
+            ->selectRaw('COUNT(*) as cantidad, SUM(COALESCE(prestamo_original, prestamo)) as monto')
             ->first();
 
         $c_hoy = DB::table('pagos')
@@ -51,8 +52,8 @@ class ReporteCarteraController extends Controller
         $obtenerDetalle = function($tipo) use ($fecha, $fechaLimiteAdj) {
             $t = ($tipo == 'PA') ? ['PA', 'pagos'] : ['TR', 'tradicional'];
 
-            $nuevos = DB::table('boletas')->whereIn('tipo_prestamo', $t)->whereDate('fecha_boleta', $fecha)->where('estatus', '!=', 'ANULADO')
-                ->selectRaw('SUM(prestamo) as capital, SUM(comision) as comision')->first();
+            $nuevos = DB::table('boletas')->whereIn('tipo_prestamo', $t)->whereDate('fecha_boleta', $fecha)->whereNotIn('estatus', ['ANULADO', 'CA'])
+                ->selectRaw('SUM(COALESCE(prestamo_original, prestamo)) as capital, SUM(comision) as comision')->first();
 
             $vigente = DB::table('boletas')->whereIn('tipo_prestamo', $t)->where('estatus', 'PE')->whereDate('fecha_vencimiento', '>=', $fecha)
                 ->selectRaw('SUM(prestamo) as capital, SUM(comision) as comision')->first();
@@ -68,19 +69,21 @@ class ReporteCarteraController extends Controller
             $liq_normales = DB::table('pagos')
                 ->join('boletas', 'boletas.id', '=', 'pagos.boleta_id')
                 ->whereIn('boletas.tipo_prestamo', $t)
-                ->where('pagos.tipo_movimiento', 1) // 1 = Liquidacion
+                ->whereIn('pagos.tipo_movimiento', [
+                    TipoMovimientoPago::LIQUIDACION->value,
+                    TipoMovimientoPago::PAGO_CUOTA->value,
+                ])
                 ->whereDate('pagos.fecha', $fecha)
                 ->where('pagos.estatus', 'A')
-                ->selectRaw('SUM(pagos.prestamo) as capital, SUM(pagos.interestotal) as comision')->first();
+                ->selectRaw('SUM(pagos.capital) as capital, SUM(pagos.interestotal) as comision')->first();
 
             $liq_abonos = DB::table('pagos')
                 ->join('boletas', 'boletas.id', '=', 'pagos.boleta_id')
                 ->whereIn('boletas.tipo_prestamo', $t)
-                ->where('pagos.tipo_movimiento', 2) // 2 = Abono
+                ->where('pagos.tipo_movimiento', TipoMovimientoPago::ABONO_CAPITAL->value)
                 ->whereDate('pagos.fecha', $fecha)
                 ->where('pagos.estatus', 'A')
-                // A veces 'capital' viene nulo en Abono, lo calculamos como importe - interes - recargos si es nulo
-                ->selectRaw('SUM(COALESCE(pagos.capital, pagos.importe - pagos.interestotal - pagos.recargosNormal)) as capital, SUM(pagos.interestotal) as comision')->first();
+                ->selectRaw('SUM(pagos.capital) as capital, SUM(pagos.interestotal) as comision')->first();
 
             $liq_cambio = ['capital' => 0, 'comision' => 0];
 
@@ -101,7 +104,7 @@ class ReporteCarteraController extends Controller
             $refrendos = DB::table('pagos')
                 ->join('boletas', 'boletas.id', '=', 'pagos.boleta_id')
                 ->whereIn('boletas.tipo_prestamo', $t)
-                ->where('pagos.tipo_movimiento', 3) // 3 = Refrendo
+                ->where('pagos.tipo_movimiento', TipoMovimientoPago::REFRENDO->value)
                 ->whereDate('pagos.fecha', $fecha)
                 ->where('pagos.estatus', 'A')
                 ->selectRaw('SUM(0) as capital, SUM(pagos.interestotal + pagos.recargosNormal) as comision')->first(); 

@@ -25,7 +25,7 @@ class ClienteController extends Controller
         $search = $request->query('search');
 
         if (!$search) {
-            return Cliente::limit(50)->get(['id', 'nombre', 'apellido_paterno', 'apellido_materno', 'identificacion', 'clasificacion']);
+            return Cliente::limit(50)->get(['id', 'nombre', 'apellido_paterno', 'apellido_materno', 'identificacion', 'clasificacion', 'boletinado', 'motivo_boletinado']);
         }
 
         return Cliente::where('nombre', 'LIKE', "%{$search}%")
@@ -34,7 +34,7 @@ class ClienteController extends Controller
             ->orWhere('id', 'LIKE', "{$search}%")
             ->orderBy('nombre', 'asc')
             ->limit(50)
-            ->get(['id', 'nombre', 'apellido_paterno', 'apellido_materno', 'identificacion', 'clasificacion']);
+            ->get(['id', 'nombre', 'apellido_paterno', 'apellido_materno', 'identificacion', 'clasificacion', 'boletinado', 'motivo_boletinado']);
     }
 
     /**
@@ -145,13 +145,23 @@ class ClienteController extends Controller
 
     public function verIne($path)
     {
-        // 1. Verificación de seguridad: solo usuarios autenticados (ya hecho por middleware)
-        if (!Storage::disk('local')->exists($path)) {
+        // Prevención estricta contra Path Traversal: solo archivos dentro de clientes/ines/
+        $normalized = str_replace('\\', '/', trim((string) $path, '/'));
+        if (
+            str_contains($normalized, '..') ||
+            !str_starts_with($normalized, 'clientes/ines/')
+        ) {
+            abort(403, 'Acceso denegado al recurso solicitado.');
+        }
+
+        $filename = basename($normalized);
+        $safePath = 'clientes/ines/' . $filename;
+
+        if (!Storage::disk('local')->exists($safePath)) {
             abort(404);
         }
 
-        // 2. Entregar el archivo directamente al navegador sin URL pública
-        return Storage::disk('local')->response($path);
+        return Storage::disk('local')->response($safePath);
     }
 
     public function updateClasificacion(Request $request, $id)
@@ -164,6 +174,32 @@ class ClienteController extends Controller
 
         return response()->json([
             'message' => 'Clasificación actualizada correctamente'
+        ]);
+    }
+
+    /**
+     * Gestión de Clientes Boletinados (SICAe2015: SisCasaEmpeño0208010808.frm).
+     */
+    public function boletinar(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'boletinado' => 'required|boolean',
+            'motivo_boletinado' => 'nullable|string|max:255',
+        ]);
+
+        $cliente = Cliente::findOrFail($id);
+        $cliente->update([
+            'boletinado' => $validated['boletinado'],
+            'motivo_boletinado' => $validated['boletinado']
+                ? mb_strtoupper(trim((string) ($validated['motivo_boletinado'] ?? 'CLIENTE BOLETINADO')))
+                : null,
+        ]);
+
+        return response()->json([
+            'message' => $cliente->boletinado
+                ? 'Cliente marcado como boletinado.'
+                : 'Cliente retirado de la lista de boletinados.',
+            'cliente' => $cliente,
         ]);
     }
 

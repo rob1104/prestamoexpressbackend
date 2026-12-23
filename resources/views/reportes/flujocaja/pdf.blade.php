@@ -80,18 +80,18 @@
             <td class="fw-bold">PERÍODO:</td>
             <td class="uppercase">{{ $reporte['config']['fecha_rango'] }}</td>
             <td class="fw-bold">PÁGINA:</td>
-            <td class="text-right">1</td>
+            <td class="text-right">1 &nbsp;&nbsp; <span style="font-size: 7px;">Sicae0208020102.RPT</span></td>
         </tr>
         <tr>
             <td class="fw-bold">CAJA:</td>
-            <td class="uppercase">TODAS</td>
+            <td class="uppercase">{{ $reporte['config']['caja'] ?? 'CAJA 1' }}</td>
             <td></td>
             <td></td>
         </tr>
     </table>
 
     <!-- SALDOS INICIALES -->
-    <div class="section-header">FLUJO DE CAJA TODAS LAS CAJAS</div>
+    <div class="section-header">FLUJO DE CAJA GENERAL CORPORATIVO</div>
     <table style="width: 100%; margin-top: 2px; margin-bottom: 5px; font-size: 9px; font-weight: bold;">
         <tr>
             <td style="width: 50%;">FONDO FIJO DE CAJA</td>

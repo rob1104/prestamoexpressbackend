@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\TipoMovimientoPago;
 use App\Models\Caja;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -68,15 +69,12 @@ class ReporteDetallesMovimientosController extends Controller
 
         // TRADICIONAL Y PAGOS
         if (in_array('prestamos_nuevos', $conceptos)) {
-            $q = DB::table('pagos')
-                ->join('boletas', 'pagos.boleta_id', '=', 'boletas.id')
-                ->whereBetween('pagos.fecha', [$fechaInicio, $fechaFin])
-                ->where('pagos.estatus', 'A')
-                ->where('pagos.tipo_movimiento', 1);
-            if ($caja !== 'Todas') $q->where('pagos.caja_id', $caja);
-            
-            $res = $q->select('pagos.fecha', 'pagos.importe as monto', 'boletas.id as recibo')->get();
-            foreach($res as $r) {
+            $q = DB::table('boletas')
+                ->whereBetween('fecha_boleta', [$fechaInicio, $fechaFin])
+                ->whereNotIn('estatus', ['CA', 'ANULADO']);
+
+            $res = $q->select('fecha_boleta as fecha', DB::raw('COALESCE(prestamo_original, prestamo) as monto'), 'id as recibo')->get();
+            foreach ($res as $r) {
                 $movimientos->push(['fecha' => $r->fecha, 'concepto' => 'PRÉSTAMOS NUEVOS', 'recibo' => $r->recibo, 'tipo' => 'SALIDA', 'monto' => $r->monto]);
             }
         }
@@ -86,25 +84,28 @@ class ReporteDetallesMovimientosController extends Controller
                 ->join('boletas', 'pagos.boleta_id', '=', 'boletas.id')
                 ->whereBetween('pagos.fecha', [$fechaInicio, $fechaFin])
                 ->where('pagos.estatus', 'A')
-                ->where('pagos.tipo_movimiento', 3);
+                ->where('pagos.tipo_movimiento', TipoMovimientoPago::REFRENDO->value);
             if ($caja !== 'Todas') $q->where('pagos.caja_id', $caja);
 
             $res = $q->select('pagos.fecha', 'pagos.importe as monto', 'pagos.no_pago as recibo')->get();
-            foreach($res as $r) {
+            foreach ($res as $r) {
                 $movimientos->push(['fecha' => $r->fecha, 'concepto' => 'REFRENDOS TRADICIONAL', 'recibo' => $r->recibo, 'tipo' => 'ENTRADA', 'monto' => $r->monto]);
             }
         }
 
-        if (in_array('pagos', $conceptos)) { // Liquidaciones
+        if (in_array('pagos', $conceptos)) { // Liquidaciones y cuotas Plan Pagos
             $q = DB::table('pagos')
                 ->join('boletas', 'pagos.boleta_id', '=', 'boletas.id')
                 ->whereBetween('pagos.fecha', [$fechaInicio, $fechaFin])
                 ->where('pagos.estatus', 'A')
-                ->where('pagos.tipo_movimiento', 4);
+                ->whereIn('pagos.tipo_movimiento', [
+                    TipoMovimientoPago::LIQUIDACION->value,
+                    TipoMovimientoPago::PAGO_CUOTA->value,
+                ]);
             if ($caja !== 'Todas') $q->where('pagos.caja_id', $caja);
 
             $res = $q->select('pagos.fecha', 'pagos.importe as monto', 'pagos.no_pago as recibo')->get();
-            foreach($res as $r) {
+            foreach ($res as $r) {
                 $movimientos->push(['fecha' => $r->fecha, 'concepto' => 'PAGOS / LIQUIDACIONES', 'recibo' => $r->recibo, 'tipo' => 'ENTRADA', 'monto' => $r->monto]);
             }
         }
@@ -114,11 +115,11 @@ class ReporteDetallesMovimientosController extends Controller
                 ->join('boletas', 'pagos.boleta_id', '=', 'boletas.id')
                 ->whereBetween('pagos.fecha', [$fechaInicio, $fechaFin])
                 ->where('pagos.estatus', 'A')
-                ->where('pagos.tipo_movimiento', 5); // Suponiendo que 5 es Abono
+                ->where('pagos.tipo_movimiento', TipoMovimientoPago::ABONO_CAPITAL->value);
             if ($caja !== 'Todas') $q->where('pagos.caja_id', $caja);
 
             $res = $q->select('pagos.fecha', 'pagos.importe as monto', 'pagos.no_pago as recibo')->get();
-            foreach($res as $r) {
+            foreach ($res as $r) {
                 $movimientos->push(['fecha' => $r->fecha, 'concepto' => 'ABONOS', 'recibo' => $r->recibo, 'tipo' => 'ENTRADA', 'monto' => $r->monto]);
             }
         }

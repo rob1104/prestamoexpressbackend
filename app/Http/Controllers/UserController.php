@@ -47,14 +47,10 @@ class UserController extends Controller
         if (!empty($validated['password'])) {
             $user->password = Hash::make($validated['password']);
         }
-        if (Auth::id() !== $user->id) {
-            $user->syncRoles($validated['role']);
-        }
-
         $oldRole = $user->getRoleNames()->first();
-        $newRole = $request->role;
+        $newRole = $validated['role'];
 
-        if ($oldRole !== $newRole) {
+        if (Auth::id() !== $user->id && $oldRole !== $newRole) {
             $user->syncRoles([$newRole]);
 
             // LOG MANUAL: Cambio de Jerarquía
@@ -63,7 +59,7 @@ class UserController extends Controller
                 ->causedBy(auth()->user())
                 ->withProperties([
                     'rol_anterior' => $oldRole,
-                    'rol_nuevo' => $newRole
+                    'rol_nuevo' => $newRole,
                 ])
                 ->log("Cambio de rol para el usuario: {$user->name}");
         }

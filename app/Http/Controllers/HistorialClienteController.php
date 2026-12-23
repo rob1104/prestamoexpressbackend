@@ -105,21 +105,23 @@ class HistorialClienteController extends Controller
         $boletasTradicional = $boletas->where('tipo_prestamo', 'tradicional');
         $boletasPagos = $boletas->where('tipo_prestamo', 'pagos');
 
-        // Historia Tradicional
+        // Historia Tradicional (usando códigos reales de estatus en BD)
         $trad_prestamos = $boletasTradicional->count();
         $trad_importe = $boletasTradicional->sum('prestamo');
         
-        $trad_refrendadas = $boletasTradicional->where('estatus', 'BOLETA REFRENDADA')->count();
-        $trad_desempenadas = $boletasTradicional->where('estatus', 'BOLETA DESEMPEÑADA')->count();
-        $trad_adjudicadas = $boletasTradicional->whereIn('estatus', ['ADJUDICADA', 'ADJUDICACION REAL', 'ADJUDICACION FISICA'])->count();
-        $trad_comercializacion = $boletasTradicional->where('estatus', 'EN COMERCIALIZACION')->count();
-        $trad_vigentes = $boletasTradicional->where('estatus', 'BOLETA VIGENTE')->count();
+        $trad_refrendadas = $boletasTradicional->where('estatus', 'RE')->count();
+        $trad_desempenadas = $boletasTradicional->whereIn('estatus', ['LI', 'AC', 'CF'])->count();
+        $trad_adjudicadas = $boletasTradicional->whereIn('estatus', ['EN', 'FE'])->count();
+        $trad_comercializacion = $boletasTradicional->where('estatus', 'PE')
+            ->filter(fn ($b) => $b->fecha_vencimiento && \Carbon\Carbon::parse($b->fecha_vencimiento)->lt(now()->startOfDay()))
+            ->count();
+        $trad_vigentes = $boletasTradicional->where('estatus', 'PE')->count();
         
-        // Sumar todos los pagos en tradicional
+        // Sumar todos los pagos activos en tradicional
         $trad_total_pagado = 0;
         $trad_recargos = 0;
         foreach($boletasTradicional as $b) {
-            $pagosRel = $b->getRelation('pagos');
+            $pagosRel = $b->getRelation('pagos')?->where('estatus', 'A');
             $trad_total_pagado += $pagosRel ? $pagosRel->sum('totalPagado') : 0;
             $trad_recargos += $pagosRel ? $pagosRel->sum('recargosNormal') : 0;
         }
@@ -128,14 +130,14 @@ class HistorialClienteController extends Controller
         $pagos_prestamos = $boletasPagos->count();
         $pagos_importe = $boletasPagos->sum('prestamo');
 
-        $pagos_terminados = $boletasPagos->whereIn('estatus', ['BOLETA LIQUIDADA NORMALMENTE', 'BOLETA DESEMPEÑADA'])->count();
-        $pagos_vigentes = $boletasPagos->where('estatus', 'BOLETA VIGENTE')->count();
+        $pagos_terminados = $boletasPagos->whereIn('estatus', ['LI', 'FI', 'FA', 'FR', 'FC'])->count();
+        $pagos_vigentes = $boletasPagos->where('estatus', 'PE')->count();
 
-        // Sumar todos los pagos en pagos
+        // Sumar todos los pagos activos en pagos
         $pagos_total_pagado = 0;
         $pagos_recargos = 0;
         foreach($boletasPagos as $b) {
-            $pagosRel = $b->getRelation('pagos');
+            $pagosRel = $b->getRelation('pagos')?->where('estatus', 'A');
             $pagos_total_pagado += $pagosRel ? $pagosRel->sum('totalPagado') : 0;
             $pagos_recargos += $pagosRel ? $pagosRel->sum('recargosNormal') : 0;
         }
@@ -212,19 +214,21 @@ class HistorialClienteController extends Controller
             'tradicional' => [
                 'prestamos' => $boletasTradicional->count(),
                 'importe' => $boletasTradicional->sum('prestamo'),
-                'refrendadas' => $boletasTradicional->where('estatus', 'BOLETA REFRENDADA')->count(),
-                'desempenadas' => $boletasTradicional->where('estatus', 'BOLETA DESEMPEÑADA')->count(),
-                'adjudicaciones' => $boletasTradicional->whereIn('estatus', ['ADJUDICADA', 'ADJUDICACION REAL', 'ADJUDICACION FISICA'])->count(),
-                'en_comercializacion' => $boletasTradicional->where('estatus', 'EN COMERCIALIZACION')->count(),
-                'vigentes' => $boletasTradicional->where('estatus', 'BOLETA VIGENTE')->count(),
+                'refrendadas' => $boletasTradicional->where('estatus', 'RE')->count(),
+                'desempenadas' => $boletasTradicional->whereIn('estatus', ['LI', 'AC', 'CF'])->count(),
+                'adjudicaciones' => $boletasTradicional->whereIn('estatus', ['EN', 'FE'])->count(),
+                'en_comercializacion' => $boletasTradicional->where('estatus', 'PE')
+                    ->filter(fn ($b) => $b->fecha_vencimiento && \Carbon\Carbon::parse($b->fecha_vencimiento)->lt(now()->startOfDay()))
+                    ->count(),
+                'vigentes' => $boletasTradicional->where('estatus', 'PE')->count(),
                 'total_pagado' => $trad_total_pagado,
                 'recargos' => $trad_recargos,
             ],
             'pagos' => [
                 'prestamos' => $boletasPagos->count(),
                 'importe' => $boletasPagos->sum('prestamo'),
-                'terminados' => $boletasPagos->whereIn('estatus', ['BOLETA LIQUIDADA NORMALMENTE', 'BOLETA DESEMPEÑADA'])->count(),
-                'vigentes' => $boletasPagos->where('estatus', 'BOLETA VIGENTE')->count(),
+                'terminados' => $boletasPagos->whereIn('estatus', ['LI', 'FI', 'FA', 'FR', 'FC'])->count(),
+                'vigentes' => $boletasPagos->where('estatus', 'PE')->count(),
                 'total_pagado' => $pagos_total_pagado,
                 'recargos' => $pagos_recargos,
             ]

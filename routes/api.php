@@ -1,17 +1,25 @@
 <?php
 
+use App\Http\Controllers\AbonitoController;
 use App\Http\Controllers\ActivityLogController;
+use App\Http\Controllers\BoletaBloqueoController;
 use App\Http\Controllers\BoletaController;
 use App\Http\Controllers\BoletaMovimientoPagoController;
+use App\Http\Controllers\BoletaPlazoController;
+use App\Http\Controllers\BoletaReporteController;
+use App\Http\Controllers\CancelacionMovimientoController;
 use App\Http\Controllers\CatalogoJoyeriaController;
 use App\Http\Controllers\CierreDiarioController;
 use App\Http\Controllers\ClienteController;
 use App\Http\Controllers\CotizacionOroController;
+use App\Http\Controllers\CotizacionPlataController;
 use App\Http\Controllers\MovimientoCajaController;
 use App\Http\Controllers\PagoController;
 use App\Http\Controllers\ParametrosController;
+use App\Http\Controllers\PlanPagosEspecialController;
 use App\Http\Controllers\PromocionController;
 use App\Http\Controllers\ReporteCarteraController;
+use App\Http\Controllers\ReporteCorteVb6Controller;
 use App\Http\Controllers\ReporteFlujoCajaController;
 use App\Http\Controllers\ReportesController;
 use App\Http\Controllers\DashboardController;
@@ -21,7 +29,7 @@ use App\Http\Controllers\UserController;
 use App\Http\Controllers\VentaElectronicosController;
 use App\Http\Controllers\VentaJoyeriaController;
 use App\Http\Controllers\DatabaseAdminController;
-use App\Http\Controllers\GastoController;
+use App\Http\Controllers\DiaFestivoController;
 use App\Http\Controllers\FlujoConceptoController;
 use App\Http\Controllers\AdjudicacionController;
 use App\Http\Controllers\ArqueoCajaController;
@@ -44,18 +52,60 @@ Route::middleware(['auth:sanctum'])->group(function () {
 
     Route::put('/profile', [ProfileController::class, 'update']);
     Route::get('/roles/names', [RoleController::class, 'getRolesName'])->name('roles.names');
-    Route::get('/activity-logs', [ActivityLogController::class, 'index'])->name('activity-log');
-    Route::apiResource('roles', RoleController::class);
-    Route::get('/permissions', [RoleController::class, 'getAllPermissions'])->name('permissions.all');
-    // Adjudicaciones
-    Route::prefix('adjudicaciones')->group(function () {
+    Route::get('/activity-logs', [ActivityLogController::class, 'index'])
+        ->middleware('role_or_permission:Administrador|ver logs')
+        ->name('activity-log');
+    Route::apiResource('roles', RoleController::class)
+        ->middleware('role_or_permission:Administrador|ver roles|crear roles|editar roles|borrar roles');
+    Route::get('/permissions', [RoleController::class, 'getAllPermissions'])
+        ->middleware('role_or_permission:Administrador|ver roles|crear roles|editar roles')
+        ->name('permissions.all');
+    // Adjudicaciones (Manual, Automática y Recuperación)
+    Route::prefix('adjudicaciones')->middleware('role_or_permission:Administrador|ver boletas|editar boletas')->group(function () {
         Route::get('/', [AdjudicacionController::class, 'index']);
         Route::get('/buscar/{folio}', [AdjudicacionController::class, 'buscarBoleta']);
         Route::post('/manual', [AdjudicacionController::class, 'adjudicarManual']);
+        Route::get('/automatica/preview', [AdjudicacionController::class, 'previewAutomatica']);
+        Route::post('/automatica/ejecutar', [AdjudicacionController::class, 'ejecutarAutomatica']);
         Route::post('/revertir/{id}', [AdjudicacionController::class, 'revertirAdjudicacion']);
     });
 
-    Route::prefix('/users')->group(function () {
+    // Bloqueos de Boletas y Reportes de Extravío (A1)
+    Route::prefix('boletas-bloqueos')->middleware('role_or_permission:Administrador|editar boletas')->group(function () {
+        Route::get('/', [BoletaBloqueoController::class, 'index']);
+        Route::post('/{boletaId}/bloquear', [BoletaBloqueoController::class, 'bloquear']);
+        Route::post('/{boletaId}/desbloquear', [BoletaBloqueoController::class, 'desbloquear']);
+    });
+
+    Route::prefix('boletas-reportes')->middleware('role_or_permission:Administrador|ver boletas|editar boletas')->group(function () {
+        Route::get('/', [BoletaReporteController::class, 'index']);
+        Route::post('/{boletaId}/reportar', [BoletaReporteController::class, 'reportar']);
+        Route::post('/{boletaId}/quitar', [BoletaReporteController::class, 'quitar']);
+    });
+
+    // Plazos / Prórrogas (A4)
+    Route::prefix('boletas-plazos')->middleware('role_or_permission:Administrador|editar boletas')->group(function () {
+        Route::get('/', [BoletaPlazoController::class, 'index']);
+        Route::post('/', [BoletaPlazoController::class, 'store']);
+        Route::post('/{id}/cancelar', [BoletaPlazoController::class, 'cancelar']);
+    });
+
+    // Cancelación / Reverso de Movimientos (A2)
+    Route::prefix('movimientos-cancelaciones')->middleware('role_or_permission:Administrador|editar boletas|eliminar boletas')->group(function () {
+        Route::get('/', [CancelacionMovimientoController::class, 'index']);
+        Route::post('/{pagoId}/cancelar', [CancelacionMovimientoController::class, 'cancelar']);
+    });
+
+    // Abonitos en Custodia (A5)
+    Route::prefix('abonitos')->group(function () {
+        Route::get('/', [AbonitoController::class, 'index']);
+        Route::get('/boleta/{boletaId}', [AbonitoController::class, 'porBoleta']);
+        Route::post('/', [AbonitoController::class, 'store'])->middleware('cierre.diario');
+        Route::post('/{id}/cancelar', [AbonitoController::class, 'cancelar'])
+            ->middleware('role_or_permission:Administrador|editar boletas|realizar movimientos caja');
+    });
+
+    Route::prefix('/users')->middleware('role_or_permission:Administrador|ver usuarios|crear usuarios|editar usuarios|borrar usuarios')->group(function () {
         Route::get('/', [UserController::class, 'index'])->name('users.index');
         Route::post('/', [UserController::class, 'store'])->name('users.store');
         Route::put('/{user}', [UserController::class, 'update'])->name('users.update');
@@ -67,12 +117,34 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::get('/clientes/ines/{path}', [ClienteController::class, 'verIne'])->where('path', '.*');
     Route::get('/clientes/{cliente}/stats', [ClienteController::class, 'resumenOperaciones']);
     Route::patch('/clientes/{id}/clasificacion', [ClienteController::class, 'updateClasificacion'])->name('clientes.updateClasificacion');
+    Route::patch('/clientes/{id}/boletinar', [ClienteController::class, 'boletinar'])
+        ->middleware('role_or_permission:Administrador|editar clientes')
+        ->name('clientes.boletinar');
 
     Route::prefix('/config')->group(function () {
         Route::get('/cotizacionoro', [CotizacionOroController::class, 'index'])->name('config.cotizacionoro.index');
-        Route::post('/cotizacionoro/bulk-update', [CotizacionOroController::class, 'bulkUpdate'])->name('config.cotizacionoro.update');
+        Route::post('/cotizacionoro/bulk-update', [CotizacionOroController::class, 'bulkUpdate'])
+            ->middleware('role_or_permission:Administrador|configurar cotizacion oro')
+            ->name('config.cotizacionoro.update');
+        Route::get('/cotizacionplata', [CotizacionPlataController::class, 'index'])->name('config.cotizacionplata.index');
+        Route::post('/cotizacionplata/bulk-update', [CotizacionPlataController::class, 'bulkUpdate'])
+            ->middleware('role_or_permission:Administrador|configurar cotizacion oro')
+            ->name('config.cotizacionplata.update');
         Route::get('/parametros', [ParametrosController::class, 'index'])->name('config.parametros.index');
-        Route::post('/parametros', [ParametrosController::class, 'store'])->name('config.parametros.store');
+        Route::post('/parametros', [ParametrosController::class, 'store'])
+            ->middleware('role_or_permission:Administrador|configurar parametros')
+            ->name('config.parametros.store');
+
+        Route::get('/dias-festivos', [DiaFestivoController::class, 'index'])->name('config.dias-festivos.index');
+        Route::post('/dias-festivos', [DiaFestivoController::class, 'store'])
+            ->middleware('role_or_permission:Administrador|configurar parametros')
+            ->name('config.dias-festivos.store');
+        Route::put('/dias-festivos/{diaFestivo}', [DiaFestivoController::class, 'update'])
+            ->middleware('role_or_permission:Administrador|configurar parametros')
+            ->name('config.dias-festivos.update');
+        Route::delete('/dias-festivos/{diaFestivo}', [DiaFestivoController::class, 'destroy'])
+            ->middleware('role_or_permission:Administrador|configurar parametros')
+            ->name('config.dias-festivos.destroy');
     });
 
     Route::prefix('/reportes')->group(function() {
@@ -96,12 +168,20 @@ Route::middleware(['auth:sanctum'])->group(function () {
     });
 
     Route::get('/promociones', [PromocionController::class, 'index'])->name('promociones.index');
-    Route::post('/boletas', [BoletaController::class, 'store'])->name('boletas.store');
+    Route::post('/boletas/simular', [BoletaController::class, 'simular'])->name('boletas.simular');
+    Route::post('/boletas', [BoletaController::class, 'store'])
+        ->middleware(['cierre.diario', 'role_or_permission:Administrador|crear boletas'])
+        ->name('boletas.store');
     Route::get('/boletas/{id}', [BoletaController::class, 'show'])->name('boletas.show');
-    Route::post('/boletas/pagos/refrendo', [PagoController::class, 'registrarRefrendo'])->name('boletas.refrendo');
-    Route::post('/boletas/pagos/liquidacion', [BoletaController::class, 'procesarLiquidacion']);
-    Route::post('/boletas/pagos/abono', [BoletaController::class, 'procesarAbono']);
-    Route::post('/boletas/{id}/cancelar', [BoletaController::class, 'cancelar'])->middleware('can:cancelar boletas');
+    Route::post('/boletas/pagos/refrendo', [PagoController::class, 'registrarRefrendo'])
+        ->middleware('cierre.diario')
+        ->name('boletas.refrendo');
+    Route::post('/boletas/pagos/liquidacion', [BoletaController::class, 'procesarLiquidacion'])
+        ->middleware('cierre.diario');
+    Route::post('/boletas/pagos/abono', [BoletaController::class, 'procesarAbono'])
+        ->middleware('cierre.diario');
+    Route::post('/boletas/{id}/cancelar', [BoletaController::class, 'cancelar'])
+        ->middleware('role_or_permission:Administrador|cancelar boletas|eliminar boletas');
     Route::get('/boletas', [BoletaController::class, 'index'])->name('boletas.index');
     Route::get('/boletas/{id}/pdf', [BoletaController::class, 'downloadPdf'])->name('boletas.pdf');
     Route::get('/boletas/{id}/detalles', [BoletaController::class, 'detalles']);
@@ -109,36 +189,65 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::post('/movimientoscaja/{id}/registrar-efectivo', [MovimientoCajaController::class, 'registrarEfectivo'])->name('movimientoscaja.registrar-efectivo');
 
     Route::get('/movimientos/boleta/{id}/pagos', [BoletaMovimientoPagoController::class, 'consultaBoleta']);
-    Route::post('/movimientos/registrar-pago', [BoletaMovimientoPagoController::class, 'registrarPago']);
+    Route::post('/movimientos/registrar-pago', [BoletaMovimientoPagoController::class, 'registrarPago'])
+        ->middleware('cierre.diario');
+
+    // Movimientos Especiales Plan Pagos (A3)
+    Route::get('/movimientos/liquidacion-anticipada/{boletaId}', [PlanPagosEspecialController::class, 'cotizarLiquidacionAnticipada']);
+    Route::post('/movimientos/liquidacion-anticipada', [PlanPagosEspecialController::class, 'liquidacionAnticipada'])
+        ->middleware('cierre.diario');
+    Route::post('/movimientos/abono-capital-pagos', [PlanPagosEspecialController::class, 'abonoCapitalPagos'])
+        ->middleware('cierre.diario');
+    Route::post('/movimientos/cambiate-tradicional', [PlanPagosEspecialController::class, 'cambiateTradicional'])
+        ->middleware('cierre.diario');
 
     Route::get('cierre-diario/status', [CierreDiarioController::class, 'status'])->name('cierre-diario.status');
-    Route::post('cierre-diario/procesar', [CierreDiarioController::class, 'ejecutarCierreManualmente'])->name('cierre-diario.procesar');
+    Route::get('cierre-diario/historial', [CierreDiarioController::class, 'historial'])->name('cierre-diario.historial');
+    Route::get('cierre-diario/reportes-urls', [CierreDiarioController::class, 'reportesUrls'])->name('cierre-diario.reportes-urls');
+    Route::post('cierre-diario/procesar', [CierreDiarioController::class, 'ejecutarCierreManualmente'])
+        ->middleware('role_or_permission:Administrador|cierre diario')
+        ->name('cierre-diario.procesar');
+    Route::post('cierre-diario/regresar', [CierreDiarioController::class, 'regresarCierre'])
+        ->middleware('role:Administrador')
+        ->name('cierre-diario.regresar');
 
     Route::get('/ventas-joyeria/nota/{folio}', [VentaJoyeriaController::class, 'buscarNota']);
     Route::get('/ventas-joyeria/siguiente-folio', [VentaJoyeriaController::class, 'siguienteFolio']);
-    Route::post('/ventas-joyeria/procesar', [VentaJoyeriaController::class, 'procesarVenta']);
+    Route::post('/ventas-joyeria/procesar', [VentaJoyeriaController::class, 'procesarVenta'])
+        ->middleware(['cierre.diario', 'role_or_permission:Administrador|ventas joyeria']);
 
     Route::get('/catalogos-joyeria/categorias', [CatalogoJoyeriaController::class, 'getCategorias']);
-    Route::post('/catalogos-joyeria/categorias', [CatalogoJoyeriaController::class, 'storeCategoria']);
-    Route::put('/catalogos-joyeria/categorias/{id}', [CatalogoJoyeriaController::class, 'updateCategoria']);
-    Route::delete('/catalogos-joyeria/categorias/{id}', [CatalogoJoyeriaController::class, 'destroyCategoria']);
+    Route::post('/catalogos-joyeria/categorias', [CatalogoJoyeriaController::class, 'storeCategoria'])
+        ->middleware('role_or_permission:Administrador|gestionar catalogos joyeria');
+    Route::put('/catalogos-joyeria/categorias/{id}', [CatalogoJoyeriaController::class, 'updateCategoria'])
+        ->middleware('role_or_permission:Administrador|gestionar catalogos joyeria');
+    Route::delete('/catalogos-joyeria/categorias/{id}', [CatalogoJoyeriaController::class, 'destroyCategoria'])
+        ->middleware('role_or_permission:Administrador|gestionar catalogos joyeria');
 
     Route::get('/catalogos-joyeria/clasificaciones', [CatalogoJoyeriaController::class, 'getClasificaciones']);
-    Route::post('/catalogos-joyeria/clasificaciones', [CatalogoJoyeriaController::class, 'storeClasificacion']);
-    Route::put('/catalogos-joyeria/clasificaciones/{id}', [CatalogoJoyeriaController::class, 'updateClasificacion']);
-    Route::delete('/catalogos-joyeria/clasificaciones/{id}', [CatalogoJoyeriaController::class, 'destroyClasificacion']);
+    Route::post('/catalogos-joyeria/clasificaciones', [CatalogoJoyeriaController::class, 'storeClasificacion'])
+        ->middleware('role_or_permission:Administrador|gestionar catalogos joyeria');
+    Route::put('/catalogos-joyeria/clasificaciones/{id}', [CatalogoJoyeriaController::class, 'updateClasificacion'])
+        ->middleware('role_or_permission:Administrador|gestionar catalogos joyeria');
+    Route::delete('/catalogos-joyeria/clasificaciones/{id}', [CatalogoJoyeriaController::class, 'destroyClasificacion'])
+        ->middleware('role_or_permission:Administrador|gestionar catalogos joyeria');
 
     Route::get('/ventas-electronicos/siguiente-folio', [VentaElectronicosController::class, 'siguienteFolio']);
     Route::get('/ventas-electronicos/nota/{folio}', [VentaElectronicosController::class, 'buscarNota']);
-    Route::post('/ventas-electronicos/procesar', [VentaElectronicosController::class, 'procesarVenta']);
+    Route::post('/ventas-electronicos/procesar', [VentaElectronicosController::class, 'procesarVenta'])
+        ->middleware(['cierre.diario', 'role_or_permission:Administrador|ventas electronicos']);
 
     Route::get('/caja/conceptos', [FlujoCajaController::class, 'getConceptos']);
     Route::get('/caja/movimientos', [FlujoCajaController::class, 'historial']);
     Route::get('/caja/inventario', [FlujoCajaController::class, 'inventarioCaja']);
-    Route::apiResource('/flujo-conceptos', FlujoConceptoController::class);
-    Route::post('/caja/entrada-manual', [FlujoCajaController::class, 'registrarEntrada']);
-    Route::post('/caja/salida-manual', [FlujoCajaController::class, 'registrarSalida']);
-    Route::post('/caja/arqueo', [ArqueoCajaController::class, 'store']);
+    Route::apiResource('/flujo-conceptos', FlujoConceptoController::class)
+        ->middleware('role_or_permission:Administrador|gestionar conceptos flujo');
+    Route::post('/caja/entrada-manual', [FlujoCajaController::class, 'registrarEntrada'])
+        ->middleware(['cierre.diario', 'role_or_permission:Administrador|realizar movimientos caja']);
+    Route::post('/caja/salida-manual', [FlujoCajaController::class, 'registrarSalida'])
+        ->middleware(['cierre.diario', 'role_or_permission:Administrador|realizar movimientos caja']);
+    Route::post('/caja/arqueo', [ArqueoCajaController::class, 'store'])
+        ->middleware('role_or_permission:Administrador|realizar movimientos caja|ver caja');
     Route::get('/caja/movimiento/{id}/ticket-url', [FlujoCajaController::class, 'ticketUrlFirmada']);
     Route::get('/caja/check-apertura', [MovimientoCajaController::class, 'checkApertura']);
     Route::post('/caja/apertura', [MovimientoCajaController::class, 'registrarApertura']);
@@ -195,5 +304,7 @@ Route::get('/exportar/cierre-diario/pdf', [ReportesController::class, 'exportarC
 Route::get('/exportar/detalles-movimientos/pdf', [App\Http\Controllers\ReporteDetallesMovimientosController::class, 'generarPDF'])->name('reportes.detalles-movimientos.pdf')->middleware('signed');
 Route::get('/exportar/pagos-almacenaje/pdf', [ReportesController::class, 'exportarPagosAlmacenajePdf'])->name('reportes.pagos_almacenaje.pdf')->middleware('signed');
 Route::get('/exportar/gastos-pendientes/pdf', [ReportesController::class, 'exportarGastosPendientesPdf'])->name('reportes.gastos-pendientes.pdf')->middleware('signed');
+Route::get('/exportar/corte/movimientos-flujo/pdf', [ReporteCorteVb6Controller::class, 'movimientosFlujoPdf'])->name('reportes.corte.movimientos_flujo.pdf')->middleware('signed');
+Route::get('/exportar/corte/entradas-prestamos/pdf', [ReporteCorteVb6Controller::class, 'entradasPrestamosPdf'])->name('reportes.corte.entradas_prestamos.pdf')->middleware('signed');
 
 Route::get('/historial-cliente/boleta/{folio}/pdf', [App\Http\Controllers\HistorialClienteController::class, 'reportePdf'])->name('historial.pdf')->middleware('signed');

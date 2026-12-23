@@ -17,6 +17,7 @@ class CierreDiario extends Model
         'interes_cobrado',
         'interes_recuperado',
         'recargos_cobrados',
+        'bonificaciones',
         'entradas_otros',
         'salidas_otros',
         'ventas_joyeria',

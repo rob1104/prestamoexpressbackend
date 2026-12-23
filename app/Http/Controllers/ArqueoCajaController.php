@@ -51,11 +51,12 @@ class ArqueoCajaController extends Controller
                 ->whereNull('boleta_id')
                 ->sum('monto');
 
-        // Para consistencia con ReporteFlujoCajaController
-        $salidas = DB::table('boletas')
+        // Para consistencia con ReporteFlujoCajaController (usando prestamo_original para no distorsionar con abonos)
+        $salidas = (float) DB::table('boletas')
                 ->whereNotIn('estatus', ['ANULADO', 'CA'])
-                ->sum('prestamo') +
-            DB::table('movimientos_cajas')
+                ->selectRaw('COALESCE(SUM(COALESCE(prestamo_original, prestamo)), 0) as total')
+                ->value('total') +
+            (float) DB::table('movimientos_cajas')
                 ->where('tipo', 'SALIDA')
                 ->where('caja_id', $cajaId)
                 ->whereNull('boleta_id')

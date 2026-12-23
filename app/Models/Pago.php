@@ -17,13 +17,35 @@ class Pago extends Model
         'tipo_movimiento',
         'interestotal',
         'prestamo',
+        'capital',
+        'interescapitalizado',
+        'ivaIC',
         'recargosNormal',
+        'recargoscorridos',
         'dias_vencidos',
         'importe',
         'user_id',
+        'user_cancelacion_id',
+        'fecha_cancelacion',
+        'motivo_cancelacion',
+        'estatus',
+        'tipoPrestamo',
         'totalPagado',
         'totalRecibido',
         'caja_id',
+    ];
+
+    protected $casts = [
+        'prestamo' => 'decimal:2',
+        'interestotal' => 'decimal:2',
+        'capital' => 'decimal:2',
+        'interescapitalizado' => 'decimal:2',
+        'ivaIC' => 'decimal:2',
+        'recargosNormal' => 'decimal:2',
+        'recargoscorridos' => 'decimal:2',
+        'importe' => 'decimal:2',
+        'totalPagado' => 'decimal:2',
+        'totalRecibido' => 'decimal:2',
     ];
 
     public function boleta()

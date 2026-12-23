@@ -13,10 +13,14 @@ class Cliente extends Model
     use HasFactory, LogsActivity;
 
     protected $fillable = [
-        'nombre', 'identificacion', 'clasificacion', 'telefono1', 'telefono2',
+        'nombre', 'identificacion', 'clasificacion', 'boletinado', 'motivo_boletinado', 'telefono1', 'telefono2',
         'apellido_paterno','apellido_materno','rfc','estado_origen','fecha_nacimiento',
         'ineFrente', 'ineReverso', 'numero_ine', 'callenum', 'colonia', 'municipio',
         'estado', 'codPostal', 'ocupacion', 'observacion','email'
+    ];
+
+    protected $casts = [
+        'boletinado' => 'boolean',
     ];
 
     public function boletas()

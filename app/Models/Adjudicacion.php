@@ -13,10 +13,14 @@ class Adjudicacion extends Model
 
     protected $fillable = [
         'boleta_id',
+        'folio_adjudicacion',
+        'tipo_adjudicacion',
         'user_id',
         'observaciones',
         'monto_adjudicado',
-        'fecha_adjudicacion'
+        'fecha_adjudicacion',
+        'recuperada_at',
+        'user_recuperacion_id',
     ];
 
     public function boleta()

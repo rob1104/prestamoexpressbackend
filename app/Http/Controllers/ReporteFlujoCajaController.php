@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\TipoMovimientoPago;
 use App\Models\SucursalConfig;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -29,11 +30,12 @@ class ReporteFlujoCajaController extends Controller
                 ->whereNull('boleta_id')
                 ->sum('monto');
 
-        $salidasH = DB::table('boletas')
+        $salidasH = (float) DB::table('boletas')
                 ->whereDate('fecha_boleta', '<', $f1)
                 ->whereNotIn('estatus', ['ANULADO', 'CA'])
-                ->sum('prestamo') +
-            DB::table('movimientos_cajas')
+                ->selectRaw('COALESCE(SUM(COALESCE(prestamo_original, prestamo)), 0) as total')
+                ->value('total') +
+            (float) DB::table('movimientos_cajas')
                 ->whereDate('created_at', '<', $f1)
                 ->where('tipo', 'SALIDA')
                 ->where('caja_id', $cajaId)
@@ -68,8 +70,8 @@ class ReporteFlujoCajaController extends Controller
             ->where('pagos.estatus', 'A')
             ->where('pagos.caja_id', $cajaId)
             ->where('boletas.tipo_prestamo', 'tradicional')
-            ->whereIn('pagos.tipo_movimiento', [1, 3])
-            ->selectRaw("SUM(pagos.interestotal + pagos.ivaIC) as comision, SUM(pagos.recargosNormal) as recargos")
+            ->where('pagos.tipo_movimiento', TipoMovimientoPago::REFRENDO->value)
+            ->selectRaw("SUM(pagos.interestotal) as comision, SUM(pagos.recargosNormal) as recargos")
             ->first();
 
         $trad_liquidaciones = DB::table('pagos')
@@ -78,8 +80,11 @@ class ReporteFlujoCajaController extends Controller
             ->where('pagos.estatus', 'A')
             ->where('pagos.caja_id', $cajaId)
             ->where('boletas.tipo_prestamo', 'tradicional')
-            ->where('pagos.tipo_movimiento', 4)
-            ->selectRaw("SUM(pagos.capital) as capital, SUM(pagos.interestotal + pagos.ivaIC) as comision, SUM(pagos.recargosNormal) as recargos")
+            ->whereIn('pagos.tipo_movimiento', [
+                TipoMovimientoPago::LIQUIDACION->value,
+                TipoMovimientoPago::ABONO_CAPITAL->value,
+            ])
+            ->selectRaw("SUM(pagos.capital) as capital, SUM(pagos.interestotal) as comision, SUM(pagos.recargosNormal) as recargos")
             ->first();
 
         $trad_nc = DB::table('nota_creditos')
@@ -113,17 +118,19 @@ class ReporteFlujoCajaController extends Controller
             ")->first();
 
         // --- 3. MOVIMIENTOS DEL PERIODO (SALIDAS) ---
-        $salidas_pagos = DB::table('boletas')
+        $salidas_pagos = (float) DB::table('boletas')
             ->whereBetween('fecha_boleta', [$f1, $f2])
             ->whereNotIn('estatus', ['ANULADO', 'CA'])
             ->whereIn('tipo_prestamo', ['pagos', 'auto'])
-            ->sum('prestamo');
+            ->selectRaw('COALESCE(SUM(COALESCE(prestamo_original, prestamo)), 0) as total')
+            ->value('total');
 
-        $salidas_trad = DB::table('boletas')
+        $salidas_trad = (float) DB::table('boletas')
             ->whereBetween('fecha_boleta', [$f1, $f2])
             ->whereNotIn('estatus', ['ANULADO', 'CA'])
             ->where('tipo_prestamo', 'tradicional')
-            ->sum('prestamo');
+            ->selectRaw('COALESCE(SUM(COALESCE(prestamo_original, prestamo)), 0) as total')
+            ->value('total');
 
         // CALCULO TOTALES
         $total_pagos_entradas = ($pagos_entradas->pagos ?? 0) + ($pagos_entradas->recargos ?? 0) - $pagos_nc;

@@ -11,11 +11,14 @@ class BoletaPago extends Model
     use LogsActivity;
     // Campos permitidos para asignación masiva
     protected $fillable = [
-        'boleta_id', 'user_id', 'caja_id',
+        'boleta_id', 'num_pago', 'user_id', 'caja_id',
         'referencia', 'autorizacion',
-        'importe', 'comision', 'total', 'importe_recibido', 'cambio',
+        'importe', 'comision', 'almacenaje', 'administracion', 'custodia',
+        'interesdividido', 'iva_interes', 'saldo_inicial', 'saldo_final',
+        'total', 'importe_recibido', 'cambio',
+        'fecha_pago', 'fecha_vencimiento',
         'estatus',
-        'usuario_cancelacion_id', 'motivo_cancelacion', 'fecha_cancelacion'
+        'usuario_cancelacion_id', 'motivo_cancelacion', 'fecha_cancelacion',
     ];
 
     // Relación con la Boleta

@@ -95,11 +95,14 @@ class ReportesController extends Controller
             ->whereBetween('fecha', [$fechaInicial, $fechaFinal]);
 
         if ($tipoReporte === 'pagos') {
-            // Pagos: en abonos tipo 4 o 'P'
-            $query->whereIn('tipo_movimiento', [4, 'P']);
+            // Pagos: cuotas Plan Pagos y liquidaciones
+            $query->whereIn('tipo_movimiento', [
+                \App\Enums\TipoMovimientoPago::PAGO_CUOTA->value,
+                \App\Enums\TipoMovimientoPago::LIQUIDACION->value,
+            ]);
         } elseif ($tipoReporte === 'refrendos') {
-            // Refrendos: tradicional tipo 1 o 'R'
-            $query->whereIn('tipo_movimiento', [1, 'R']);
+            // Refrendos: tradicional tipo 3
+            $query->where('tipo_movimiento', \App\Enums\TipoMovimientoPago::REFRENDO->value);
         }
 
         $pagos = $query->get();
@@ -119,9 +122,12 @@ class ReportesController extends Controller
             $interes = 0;
 
             if ($boleta->tipo_prestamo === 'tradicional') {
-                // Para tradicional, el capital pagado solo existe si es DesempeÃƒÂ±o (Tipo 2 o 'D')
-                if ($pago->tipo_movimiento == 2 || strtoupper(substr($pago->tipo_movimiento, 0, 1)) === 'D') {
-                    $capital = (float)$pago->prestamo;
+                // Para tradicional, el capital pagado existe en Liquidación (4) o Abono a Capital (5)
+                if (in_array((int) $pago->tipo_movimiento, [
+                    \App\Enums\TipoMovimientoPago::LIQUIDACION->value,
+                    \App\Enums\TipoMovimientoPago::ABONO_CAPITAL->value,
+                ], true)) {
+                    $capital = (float) ($pago->capital > 0 ? $pago->capital : $pago->prestamo);
                 } else {
                     $capital = 0; // Refrendo no paga capital
                 }
@@ -164,9 +170,8 @@ class ReportesController extends Controller
                 $almacenaje += $diferencia;
             }
 
-            // 'R' = REFRENDO (1), 'D' = DESEMPEÃƒâ€˜O (2), 'P' = PAGO (4)
-            $tipoNum = $pago->tipo_movimiento;
-            $tipoStr = $tipoNum == 1 ? 'R' : ($tipoNum == 2 ? 'D' : ($tipoNum == 4 ? 'P' : $tipoNum));
+            $tipoEnum = \App\Enums\TipoMovimientoPago::tryFrom((int) $pago->tipo_movimiento);
+            $tipoStr = $tipoEnum ? $tipoEnum->codigoCorto() : (string) $pago->tipo_movimiento;
 
             $total = (float)$pago->totalPagado;
 
@@ -451,9 +456,41 @@ class ReportesController extends Controller
         return response()->json(['url' => $url]);
     }
     
-    // --- MÃƒâ€°TODOS DUMMY (Ya no se usan pero los dejamos por compatibilidad por si se llega accidentalmente) ---
-    public function exportarBoletasExcel(Request $request) { return "Exportación Excel Boletas Vencidas. Filtros: " . json_encode($request->all()); }
-    public function exportarVentasExcel(Request $request) { return "Exportación Excel Ventas. Filtros: " . json_encode($request->all()); }
+    public function exportarBoletasExcel(Request $request)
+    {
+        $datos = $this->getDatosBoletasVencidas($request);
+        $filas = $datos['boletas'] ?? collect();
+
+        return $this->streamCsvExcel('Reporte_Boletas_Vencidas.csv', [
+            'Folio', 'Cliente', 'Tipo', 'Préstamo', 'Fecha Boleta', 'Fecha Vencimiento', 'Días Vencidos', 'Estatus',
+        ], $filas->map(fn ($b) => [
+            $b->id ?? $b['id'] ?? '',
+            $b->cliente_nombre ?? $b['cliente_nombre'] ?? ($b->cliente->nombre ?? ''),
+            $b->tipo_prestamo ?? $b['tipo_prestamo'] ?? '',
+            $b->prestamo ?? $b['prestamo'] ?? 0,
+            $b->fecha_boleta ?? $b['fecha_boleta'] ?? '',
+            $b->fecha_vencimiento ?? $b['fecha_vencimiento'] ?? '',
+            $b->dias_vencidos ?? $b['dias_vencidos'] ?? 0,
+            $b->estatus ?? $b['estatus'] ?? '',
+        ]));
+    }
+
+    public function exportarVentasExcel(Request $request)
+    {
+        $datos = $this->getDatosVentasDetallado($request);
+        $filas = $datos['ventas'] ?? collect();
+
+        return $this->streamCsvExcel('Reporte_Ventas_Detallado.csv', [
+            'Folio', 'Fecha', 'Cliente', 'Categoría', 'Artículo', 'Precio Venta',
+        ], $filas->map(fn ($v) => [
+            $v->folio ?? '',
+            $v->fecha ?? '',
+            $v->cliente ?? '',
+            $v->categoria ?? '',
+            $v->articulo ?? '',
+            $v->precio_venta ?? $v->importe ?? 0,
+        ]));
+    }
 
     private function getDatosComprasDetallado(Request $request)
     {
@@ -538,8 +575,36 @@ class ReportesController extends Controller
 
     public function exportarComprasExcel(Request $request)
     {
-        // TODO: Implement Excel for compras
-        return response()->json(['message' => 'Not implemented yet'], 501);
+        $datos = $this->getDatosComprasDetallado($request);
+        $filas = $datos['compras'] ?? collect();
+
+        return $this->streamCsvExcel('Reporte_Compras_Detallado.csv', [
+            'Folio', 'Fecha', 'Cliente', 'Categoría', 'Artículo', 'Detalle', 'Precio Compra',
+        ], $filas->map(fn ($c) => [
+            $c->folio ?? '',
+            $c->fecha ?? '',
+            $c->cliente ?? '',
+            $c->categoria ?? '',
+            $c->articulo ?? '',
+            $c->categoria_detalle ?? '',
+            $c->precio_compra ?? 0,
+        ]));
+    }
+
+    private function streamCsvExcel(string $filename, array $headers, $rows)
+    {
+        return response()->streamDownload(function () use ($headers, $rows) {
+            $handle = fopen('php://output', 'w');
+            // BOM UTF-8 para apertura directa con acentos en Microsoft Excel
+            fwrite($handle, "\xEF\xBB\xBF");
+            fputcsv($handle, $headers);
+            foreach ($rows as $row) {
+                fputcsv($handle, is_array($row) ? $row : (array) $row);
+            }
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
     }
 
     public function comprasUrlFirmadaPdf(Request $request)
@@ -559,9 +624,9 @@ class ReportesController extends Controller
         $fechaInicial = $request->input('fecha_inicial', now()->toDateString()) . ' 00:00:00';
         $fechaFinal = $request->input('fecha_final', now()->toDateString()) . ' 23:59:59';
 
-        $pagosQuery = \App\Models\Pago::with(['boleta.cliente', 'boleta.categoria'])
+        $pagosQuery = \App\Models\Pago::with(['boleta.cliente', 'boleta.categoria', 'boleta.tradicional'])
             ->whereBetween('fecha', [$fechaInicial, $fechaFinal])
-            ->whereIn('tipo_movimiento', [1, 'R', 3, 4, 'P', 5])
+            ->whereIn('tipo_movimiento', \App\Enums\TipoMovimientoPago::todos())
             ->orderBy('fecha', 'asc')
             ->get();
 
@@ -574,9 +639,9 @@ class ReportesController extends Controller
             $cliente = $boleta->cliente;
             $nombreCliente = $cliente ? trim($cliente->nombre . ' ' . $cliente->apellido_paterno . ' ' . $cliente->apellido_materno) : 'PÚBLICO GENERAL';
             
-            $prefijo = $boleta->tipo_prestamo === 'pagos_fijos' ? 'PF' : 'TR';
+            $prefijo = $boleta->tipo_prestamo === 'pagos' ? 'PF' : 'TR';
             $folioStr = "{$prefijo} {$boleta->id} {$pago->no_pago}";
-            $categoria = $boleta->categoria ? strtoupper($boleta->categoria->nombre_categoria) : 'ORO';
+            $categoria = $boleta->categoria ? strtoupper($boleta->categoria->nombre ?? 'ORO') : 'ORO';
 
             $interes_cobrado = (float)$pago->interestotal;
             
@@ -587,8 +652,11 @@ class ReportesController extends Controller
             $capital = 0;
 
             if ($boleta->tipo_prestamo === 'tradicional') {
-                if ($pago->tipo_movimiento == 2 || strtoupper(substr($pago->tipo_movimiento, 0, 1)) === 'D') {
-                    $capital = (float)$pago->prestamo;
+                if (in_array((int) $pago->tipo_movimiento, [
+                    \App\Enums\TipoMovimientoPago::LIQUIDACION->value,
+                    \App\Enums\TipoMovimientoPago::ABONO_CAPITAL->value,
+                ], true)) {
+                    $capital = (float) ($pago->capital > 0 ? $pago->capital : $pago->prestamo);
                 }
                 
                 $trad = $boleta->tradicional->first();
