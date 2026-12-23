@@ -84,9 +84,10 @@ test('puede registrar refrendo', function () {
     $response->assertStatus(200)
              ->assertJsonStructure(['message', 'ticket_data']);
              
+    // En día 0 de un plazo de 30 días, SICAE2015 aplica Pago Fácil 50%: $200 * 0.50 = $100
     $this->assertDatabaseHas('pagos', [
         'boleta_id' => $boleta->id,
         'tipo_movimiento' => 3,
-        'importe' => 200
+        'importe' => 100
     ]);
 });

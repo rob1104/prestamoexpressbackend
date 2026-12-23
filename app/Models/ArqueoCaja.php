@@ -12,9 +12,15 @@ class ArqueoCaja extends Model
     protected $fillable = [
         'caja_id',
         'user_id',
+        'fecha_arqueo',
+        'contador',
         'importe_sistema',
         'importe_arqueo',
         'diferencia',
+        'fondo_fijo',
+        'gastos_por_comprobar',
+        'estado_cuadre',
+        'observaciones',
         'desglose'
     ];
 
@@ -23,6 +29,9 @@ class ArqueoCaja extends Model
         'importe_sistema' => 'decimal:2',
         'importe_arqueo' => 'decimal:2',
         'diferencia' => 'decimal:2',
+        'fondo_fijo' => 'decimal:2',
+        'gastos_por_comprobar' => 'decimal:2',
+        'contador' => 'integer',
     ];
 
     public function caja()

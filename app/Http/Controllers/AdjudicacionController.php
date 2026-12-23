@@ -315,4 +315,44 @@ class AdjudicacionController extends Controller
 
         return $adjudicacion;
     }
+
+    /**
+     * Recuperar una boleta adjudicada como préstamo nuevo (SICAe2015: SisCasaEmpeño9929.frm).
+     */
+    public function recuperarComoPrestamo(Request $request, $boletaId)
+    {
+        return DB::transaction(function () use ($request, $boletaId) {
+            $boleta = Boleta::with('partidas')->where('id', $boletaId)->lockForUpdate()->firstOrFail();
+
+            if ($boleta->estatus !== 'EN') {
+                return response()->json([
+                    'message' => 'Solo se pueden recuperar boletas adjudicadas (estatus EN).',
+                ], 422);
+            }
+
+            $adj = Adjudicacion::where('boleta_id', $boleta->id)->latest('id')->lockForUpdate()->first();
+            if ($adj) {
+                $adj->update([
+                    'recuperada_at' => now(),
+                    'user_recuperacion_id' => Auth::id() ?? 1,
+                    'observaciones' => trim(($adj->observaciones ?? '') . ' [Recuperada como préstamo nuevo]'),
+                ]);
+            }
+
+            // Revivir abonitos absorbidos al adjudicar
+            Abonito::where('boleta_id', $boleta->id)
+                ->where('estatus', 'AD')
+                ->update(['estatus' => 'NO']);
+
+            // Reutilizar la lógica de copia de boleta para abrir el nuevo folio
+            $nuevaResp = app(BoletaController::class)->copiar($request, $boleta->id);
+            $payload = $nuevaResp->getData(true);
+
+            return response()->json([
+                'message' => 'Boleta adjudicada recuperada como préstamo nuevo.',
+                'boleta_adjudicada_id' => $boleta->id,
+                'boleta_nueva' => $payload['boleta_nueva'] ?? null,
+            ], 201);
+        });
+    }
 }

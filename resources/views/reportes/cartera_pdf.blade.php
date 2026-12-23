@@ -95,8 +95,11 @@
     $fechaSaldoIni = strtoupper(\Carbon\Carbon::parse($data['fecha_reporte'])->subDay()->format('d-M-Y'));
 
     $rc = $data['resumen_capital'];
-    $capitalCalculado = (float)$rc['gastos_cartera_pendiente'] + (float)$rc['gastos_pendientes_pago'] + (float)$rc['saldo_en_caja'] + (float)$rc['contratos_vigentes'] + (float)$rc['compras_menores_100']
-        - (float)$rc['entradas_prestamo'] - (float)$rc['recargos'] - (float)$rc['almacenaje'] - (float)$rc['venta_aparatos'] - (float)$rc['venta_oro'] - (float)$rc['entradas_varias'] - (float)$rc['abonitos'];
+    $capitalCalculado = isset($rc['capital_calculado'])
+        ? (float) $rc['capital_calculado']
+        : ((float)$rc['gastos_cartera_pendiente'] + (float)$rc['gastos_pendientes_pago'] + (float)$rc['saldo_en_caja'] + (float)$rc['contratos_vigentes'] + (float)$rc['compras_menores_100']
+            - (float)$rc['entradas_prestamo'] - (float)$rc['recargos'] - (float)$rc['almacenaje'] - (float)$rc['venta_aparatos'] - (float)$rc['venta_oro'] - (float)$rc['entradas_varias'] - (float)$rc['abonitos']
+            + (float)($rc['ajuste_redondeo'] ?? 0) + (float)($rc['ajuste_diferencial'] ?? 0));
 @endphp
 
 <!-- ======================== PÁGINA 1: CARTERA RESUMEN ======================== -->
@@ -239,7 +242,7 @@
         <tr><td class="text-right bold">- Bonificación Comisión por Abono a Capital</td><td class="text-right">0.00</td><td class="text-right">0.00</td><td class="text-right">0.00</td><td></td></tr>
         <tr><td class="text-right bold">- Bonificación por Cambio Plan Pago</td><td class="text-right">0.00</td><td class="text-right">0.00</td><td class="text-right">0.00</td><td></td></tr>
         <tr><td class="text-right bold">- Bonificación Cambiate a Tradicional</td><td class="text-right">0.00</td><td class="text-right">0.00</td><td class="text-right">0.00</td><td></td></tr>
-        <tr><td class="text-right">- AJUSTE POR REDONDEO</td><td class="text-right">0.00</td><td class="text-right">0.00</td><td class="text-right">0.00</td><td></td></tr>
+        <tr><td class="text-right">- AJUSTE POR REDONDEO</td><td class="text-right">{{ number_format($rc['ajuste_redondeo'] ?? 0, 2) }}</td><td class="text-right">0.00</td><td class="text-right">{{ number_format($rc['ajuste_redondeo'] ?? 0, 2) }}</td><td></td></tr>
         <tr class="total-line">
             <td></td>
             <td class="text-right">{{ number_format($totalCarteraCap, 2) }}</td>
@@ -350,7 +353,7 @@
         <tr><td colspan="4" style="height: 5px;"></td></tr>
         <tr><td class="bold">Posible Adjudicación &nbsp;&nbsp;&nbsp; {{ $detT['adjudicado']['cantidad'] ?? 0 }}</td><td class="text-right">{{ number_format($detT['adjudicado']['capital'] ?? 0, 2) }}</td><td class="text-right">{{ number_format($detT['adjudicado']['comision'] ?? 0, 2) }}</td><td class="text-right">{{ number_format(($detT['adjudicado']['capital'] ?? 0) + ($detT['adjudicado']['comision'] ?? 0), 2) }}</td></tr>
         <tr><td colspan="4" style="height: 10px;"></td></tr>
-        <tr><td colspan="3" class="text-right" style="color: #444;">Ajuste Diferencial:</td><td class="text-right" style="color: #444;">0.00</td></tr>
+        <tr><td colspan="3" class="text-right" style="color: #444;">Ajuste Diferencial:</td><td class="text-right" style="color: #444;">{{ number_format($rc['ajuste_diferencial'] ?? 0, 2) }}</td></tr>
         <tr><td colspan="3" class="text-right bold" style="font-size: 10px;">Total de Pagos + Tradicional (Vigente y Vencido):</td><td class="text-right bold" style="font-size: 10px;">{{ number_format($totalCarteraCap, 2) }}</td></tr>
     </tbody>
 </table>
@@ -399,7 +402,11 @@
     <tr><td>- RECARGOS:</td><td class="text-right">{{ number_format($rc['recargos'], 2) }}</td></tr>
     <tr><td>- ALMACENAJE:</td><td class="text-right">{{ number_format($rc['almacenaje'], 2) }}</td></tr>
     <tr><td>- VENTAS DE APARATOS:</td><td class="text-right">{{ number_format($rc['venta_aparatos'], 2) }}</td></tr>
+    <tr><td>- VENTAS DE ORO:</td><td class="text-right">{{ number_format($rc['venta_oro'] ?? 0, 2) }}</td></tr>
+    <tr><td>- ENTRADAS VARIAS:</td><td class="text-right">{{ number_format($rc['entradas_varias'] ?? 0, 2) }}</td></tr>
     <tr><td>- ABONITOS:</td><td class="text-right">{{ number_format($rc['abonitos'], 2) }}</td></tr>
+    <tr><td>+ AJUSTE POR REDONDEO:</td><td class="text-right">{{ number_format($rc['ajuste_redondeo'] ?? 0, 2) }}</td></tr>
+    <tr><td>+ AJUSTE DIFERENCIAL:</td><td class="text-right">{{ number_format($rc['ajuste_diferencial'] ?? 0, 2) }}</td></tr>
 </table>
 
 </body>

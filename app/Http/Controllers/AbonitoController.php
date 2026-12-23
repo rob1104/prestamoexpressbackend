@@ -155,4 +155,36 @@ class AbonitoController extends Controller
             ]);
         });
     }
+
+    /**
+     * Revierte un abonito ya aplicado ('SI' -> 'NO') (SICAe2015: 0208010614).
+     */
+    public function revertir(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'motivo_cancelacion' => 'required|string|max:200',
+        ]);
+
+        return DB::transaction(function () use ($id, $validated) {
+            $abonito = Abonito::where('id', $id)->lockForUpdate()->firstOrFail();
+
+            if ($abonito->estatus !== 'SI') {
+                return response()->json([
+                    'message' => "Solo se pueden revertir abonitos aplicados (estatus actual: {$abonito->estatus}).",
+                ], 422);
+            }
+
+            $motivo = mb_strtoupper(trim($validated['motivo_cancelacion']));
+            $abonito->update([
+                'estatus' => 'NO',
+                'pago_id' => null,
+                'motivo_cancelacion' => $motivo,
+            ]);
+
+            return response()->json([
+                'message' => 'Abonito aplicado revertido a custodia correctamente.',
+                'abonito' => $abonito,
+            ]);
+        });
+    }
 }

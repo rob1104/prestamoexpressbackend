@@ -10,7 +10,9 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
+    \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'Administrador', 'guard_name' => 'web']);
     $this->user = User::factory()->create();
+    $this->user->assignRole('Administrador');
     $this->cliente = Cliente::factory()->create();
     $this->categoria = Categoria::factory()->create(['nombre' => 'ORO']);
     

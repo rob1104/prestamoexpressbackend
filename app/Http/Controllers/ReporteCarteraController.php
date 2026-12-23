@@ -126,60 +126,9 @@ class ReporteCarteraController extends Controller
         $det_pagos = $obtenerDetalle('PA');
         $det_trad = $obtenerDetalle('TR');
 
-        // --- BLOQUE 4: RESUMEN DE CAPITAL (NUEVO) ---
-        $capitalTrabajo = DB::table('sucursal_configs')->value('capital_trabajo') ?? 0;
-
-        // Saldo en caja (Todo el historial de efectivo)
-        $totalEntradasCaja = DB::table('movimientos_cajas')->where('tipo', 'ENTRADA')->sum('monto');
-        $totalSalidasCaja = DB::table('movimientos_cajas')->where('tipo', 'SALIDA')->sum('monto');
-        $saldoEnCaja = $totalEntradasCaja - $totalSalidasCaja;
-
-        // Gastos (Histórico de salidas en caja que no son préstamos o compras)
-        // Por simplicidad, tomaremos cualquier SALIDA manual registrada en flujo_conceptos como gasto/compra
-        $gastosPendientes = DB::table('movimientos_cajas')
-            ->where('tipo', 'SALIDA')
-            ->whereNotNull('flujo_concepto_id')
-            ->sum('monto');
-            
-        // Contratos vigentes: Suma de todos los préstamos activos (no cancelados, no liquidados, no enajenados)
-        $contratosVigentes = DB::table('boletas')->where('estatus', 'PE')->sum('prestamo');
-
-        // Compras de Joyería
-        $comprasJoyeria = DB::table('movimientos_cajas')
-            ->where('tipo', 'SALIDA')
-            ->where('observaciones', 'LIKE', '%Compra de Joyería%')
-            ->sum('monto');
-
-        // Entradas por préstamo (Pagos a capital histórico)
-        $entradasPrestamo = DB::table('pagos')->where('estatus', 'A')->sum('capital');
-
-        // Recargos y Almacenaje históricos
-        $recargos = DB::table('pagos')->where('estatus', 'A')->sum('recargosNormal');
-        $almacenaje = DB::table('pagos')->where('estatus', 'A')->sum(DB::raw('interestotal + ivaIC'));
-
-        // Ventas totales
-        $ventasAparatos = DB::table('ventas_electronicos_pagos')->where('estatus', 'A')->sum('importe');
-        $ventasOro = DB::table('ventas_joyeria_pagos')->where('estatus', 'A')->sum('importe');
-
-        // Otras entradas (Flujo manual que no es apertura de capital)
-        $otrasEntradas = DB::table('movimientos_cajas')
-            ->where('tipo', 'ENTRADA')
-            ->whereNotNull('flujo_concepto_id')
-            ->sum('monto');
-
-        // Abonitos (si existe alguna entrada así, por defecto 0 si no lo usan)
-        $abonitos = DB::table('movimientos_cajas')
-            ->where('tipo', 'ENTRADA')
-            ->where('observaciones', 'LIKE', '%Abonito%')
-            ->sum('monto');
-
-        // Fórmula: (Activos) - (Pasivos/Ingresos) - Capital Inicial = Diferencia
-        // Activos = Gastos + Saldo en Caja + Contratos Vigentes + Compras
-        // Pasivos = Entradas Préstamo + Recargos + Almacenaje + Ventas + OtrasEntradas + Abonitos
-        $sumaActivos = $gastosPendientes + $saldoEnCaja + $contratosVigentes + $comprasJoyeria;
-        $sumaPasivos = $entradasPrestamo + $recargos + $almacenaje + $ventasAparatos + $ventasOro + $otrasEntradas + $abonitos;
-        
-        $diferenciaCapital = $sumaActivos - $sumaPasivos - $capitalTrabajo;
+        // --- BLOQUE 4: RESUMEN DE CAPITAL (con ajustes globales de migración si existen) ---
+        $resumenCapitalCalc = app(\App\Services\ResumenCapitalService::class)->calcularConAjustes();
+        $resumenCapital = $resumenCapitalCalc['final'];
 
         // --- CÁLCULO DE TOTALES FINALES ---
         $cap_final = ($vig_total->monto ?? 0) + ($ven_total->monto ?? 0) + ($adj_total->monto ?? 0);
@@ -236,22 +185,7 @@ class ReporteCarteraController extends Controller
                     'refrendos' => $det_trad['refrendos']
                 ]
             ],
-            'resumen_capital' => [
-                'capital' => $capitalTrabajo,
-                'gastos_cartera_pendiente' => 0,
-                'gastos_pendientes_pago' => $gastosPendientes,
-                'saldo_en_caja' => $saldoEnCaja,
-                'contratos_vigentes' => $contratosVigentes,
-                'compras_menores_100' => $comprasJoyeria,
-                'entradas_prestamo' => $entradasPrestamo,
-                'recargos' => $recargos,
-                'almacenaje' => $almacenaje,
-                'venta_aparatos' => $ventasAparatos,
-                'venta_oro' => $ventasOro,
-                'entradas_varias' => $otrasEntradas,
-                'abonitos' => $abonitos,
-                'diferencia' => $diferenciaCapital
-            ],
+            'resumen_capital' => $resumenCapital,
             'totales' => [
                 'total_general' => $cap_final + $com_final
             ]

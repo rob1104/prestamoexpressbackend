@@ -441,28 +441,35 @@ class BoletaController extends Controller
             $bonificacionNC = $bonificacionCalculada;
 
             $totalCalculado = round($capital + $interes + $recargos - $bonificacionNC, 2);
+            $aplicarAbonitos = (bool) $request->input('aplicar_abonitos', true);
+            $abonitoService = app(\App\Services\AbonitoService::class);
+            $abonitoAplicable = $aplicarAbonitos ? $abonitoService->calcularAplicable($boleta->id, $totalCalculado) : 0.00;
+            $efectivoRequerido = round(max(0, $totalCalculado - $abonitoAplicable), 2);
             $totalRecibido = round((float) $request->total_recibido, 2);
 
-            if ($totalRecibido < $totalCalculado) {
+            if ($totalRecibido < $efectivoRequerido) {
                 return response()->json([
-                    'message' => "El monto recibido (\${$totalRecibido}) es menor al total a pagar (\${$totalCalculado}).",
+                    'message' => "El monto recibido (\${$totalRecibido}) es menor al efectivo a pagar (\${$efectivoRequerido}).",
                 ], 422);
             }
 
             $cajaId = (int) ($request->caja_id ?? 1);
             $denominaciones = $this->normalizarDenominaciones($request->denominaciones);
 
-            MovimientosCaja::create([
-                'caja_id'       => $cajaId,
-                'boleta_id'     => $boleta->id,
-                'user_id'       => Auth::id(),
-                'tipo'          => 'ENTRADA',
-                'monto'         => $totalCalculado,
-                'denominacion'  => $denominaciones,
-                'observaciones' => 'Liquidación Préstamo Tradicional - Boleta #' . $boleta->id,
-            ]);
+            if ($efectivoRequerido > 0) {
+                MovimientosCaja::create([
+                    'caja_id'       => $cajaId,
+                    'boleta_id'     => $boleta->id,
+                    'user_id'       => Auth::id(),
+                    'tipo'          => 'ENTRADA',
+                    'monto'         => $efectivoRequerido,
+                    'denominacion'  => $denominaciones,
+                    'observaciones' => 'Liquidación Préstamo Tradicional - Boleta #' . $boleta->id
+                        . ($abonitoAplicable > 0 ? " (Abonito aplicado: \${$abonitoAplicable})" : ''),
+                ]);
+            }
 
-            DB::table('pagos')->insertGetId([
+            $pagoId = DB::table('pagos')->insertGetId([
                 'boleta_id'           => $boleta->id,
                 'no_pago'             => $trad->refrendo,
                 'fecha'               => $hoy->format('Y-m-d'),
@@ -477,7 +484,7 @@ class BoletaController extends Controller
                 'dias_vencidos'       => $diasVencidos,
                 'importe'             => $totalCalculado,
                 'user_id'             => Auth::id(),
-                'totalPagado'         => $totalCalculado,
+                'totalPagado'         => $efectivoRequerido,
                 'totalRecibido'       => $totalRecibido,
                 'tipoPrestamo'        => 'TR',
                 'caja_id'             => $cajaId,
@@ -485,6 +492,8 @@ class BoletaController extends Controller
                 'created_at'          => $hoy,
                 'updated_at'          => $hoy,
             ]);
+
+            $abonitoAplicado = $abonitoService->aplicarAlPago($boleta->id, $pagoId, $totalCalculado, $aplicarAbonitos);
 
             if ($bonificacionNC > 0) {
                 NotaCredito::create([
@@ -515,8 +524,10 @@ class BoletaController extends Controller
                 'recargos'        => $recargos,
                 'bonificacion'    => $bonificacionNC,
                 'total_pagado'    => $totalCalculado,
+                'abonito_aplicado'=> $abonitoAplicado,
+                'efectivo_pagado' => $efectivoRequerido,
                 'recibido'        => $totalRecibido,
-                'cambio'          => round($totalRecibido - $totalCalculado, 2),
+                'cambio'          => round($totalRecibido - $efectivoRequerido, 2),
                 'cliente'         => [
                     'id'     => $boleta->cliente_id ?? '000',
                     'nombre' => strtoupper($nombreCompleto ?: 'PÚBLICO GENERAL'),
@@ -598,28 +609,35 @@ class BoletaController extends Controller
             );
 
             $totalCalculado = round($interesActual + $abonoCapital + $recargos - $bonificacionNC, 2);
+            $aplicarAbonitos = (bool) $request->input('aplicar_abonitos', true);
+            $abonitoService = app(\App\Services\AbonitoService::class);
+            $abonitoAplicable = $aplicarAbonitos ? $abonitoService->calcularAplicable($boleta->id, $totalCalculado) : 0.00;
+            $efectivoRequerido = round(max(0, $totalCalculado - $abonitoAplicable), 2);
             $totalRecibido = round((float) $request->total_recibido, 2);
 
-            if ($totalRecibido < $totalCalculado) {
+            if ($totalRecibido < $efectivoRequerido) {
                 return response()->json([
-                    'message' => "El monto recibido (\${$totalRecibido}) es menor al total a pagar (\${$totalCalculado}).",
+                    'message' => "El monto recibido (\${$totalRecibido}) es menor al efectivo a pagar (\${$efectivoRequerido}).",
                 ], 422);
             }
 
             $cajaId = (int) ($request->caja_id ?? 1);
             $denominaciones = $this->normalizarDenominaciones($request->denominaciones);
 
-            MovimientosCaja::create([
-                'caja_id'       => $cajaId,
-                'boleta_id'     => $boleta->id,
-                'user_id'       => Auth::id(),
-                'tipo'          => 'ENTRADA',
-                'monto'         => $totalCalculado,
-                'denominacion'  => $denominaciones,
-                'observaciones' => 'Abono a Capital Préstamo Tradicional - Boleta #' . $boleta->id,
-            ]);
+            if ($efectivoRequerido > 0) {
+                MovimientosCaja::create([
+                    'caja_id'       => $cajaId,
+                    'boleta_id'     => $boleta->id,
+                    'user_id'       => Auth::id(),
+                    'tipo'          => 'ENTRADA',
+                    'monto'         => $efectivoRequerido,
+                    'denominacion'  => $denominaciones,
+                    'observaciones' => 'Abono a Capital Préstamo Tradicional - Boleta #' . $boleta->id
+                        . ($abonitoAplicable > 0 ? " (Abonito aplicado: \${$abonitoAplicable})" : ''),
+                ]);
+            }
 
-            DB::table('pagos')->insertGetId([
+            $pagoId = DB::table('pagos')->insertGetId([
                 'boleta_id'           => $boleta->id,
                 'no_pago'             => $ultimoRefrendo->refrendo,
                 'fecha'               => $hoy->format('Y-m-d'),
@@ -634,7 +652,7 @@ class BoletaController extends Controller
                 'dias_vencidos'       => $diasVencidos,
                 'importe'             => $totalCalculado,
                 'user_id'             => Auth::id(),
-                'totalPagado'         => $totalCalculado,
+                'totalPagado'         => $efectivoRequerido,
                 'totalRecibido'       => $totalRecibido,
                 'tipoPrestamo'        => 'TR',
                 'caja_id'             => $cajaId,
@@ -642,6 +660,8 @@ class BoletaController extends Controller
                 'created_at'          => $hoy,
                 'updated_at'          => $hoy,
             ]);
+
+            $abonitoAplicado = $abonitoService->aplicarAlPago($boleta->id, $pagoId, $totalCalculado, $aplicarAbonitos);
 
             if ($bonificacionNC > 0) {
                 NotaCredito::create([
@@ -848,6 +868,176 @@ class BoletaController extends Controller
         );
 
         return response()->json($resultado);
+    }
+
+    /**
+     * Copiar una boleta existente a un nuevo folio vigente (SICAe2015: 0208010101).
+     */
+    public function copiar(Request $request, $id)
+    {
+        return DB::transaction(function () use ($request, $id) {
+            $origen = Boleta::with(['partidas', 'cliente'])->findOrFail($id);
+            $hoy = now();
+            $config = SucursalConfig::first();
+            $userId = Auth::id() ?? 1;
+            $capital = (float) ($request->input('prestamo') ?: $origen->prestamo);
+            $cajaId = (int) $request->input('caja_id', 1);
+
+            if ($origen->tipo_prestamo === 'pagos') {
+                $meses = (int) ($request->input('meses') ?: ($origen->meses ?: 3));
+                $periodoId = (int) ($request->input('periodo_id') ?: ($origen->periodo_id ?: 4));
+                $tasa = $this->calculator->determinarTasaPagos($origen->categoria_id, $capital, $meses, null, $config);
+                $tabla = $this->calculator->generarTablaAmortizacion($capital, $meses, $periodoId, $tasa, $hoy, 0, $config);
+
+                $nueva = Boleta::create([
+                    'cliente_id' => $origen->cliente_id,
+                    'categoria_id' => $origen->categoria_id,
+                    'user_id' => $userId,
+                    'no_bolsa' => $origen->no_bolsa,
+                    'tipo_prestamo' => 'pagos',
+                    'meses' => $meses,
+                    'periodo_id' => $periodoId,
+                    'prestamo' => $capital,
+                    'prestamo_original' => $capital,
+                    'valor_comercial' => $tabla['valor_comercial'],
+                    'p_interes' => $tabla['p_interes'],
+                    'comision' => $tabla['comision'],
+                    'iva_comision' => $tabla['iva_comision'],
+                    'total_pagar' => $tabla['total_pagar'],
+                    'fecha_boleta' => $hoy->format('Y-m-d'),
+                    'fecha_vencimiento' => $tabla['fecha_vencimiento'],
+                    'estatus' => 'PE',
+                    'aceptar_pago_facil' => true,
+                ]);
+
+                foreach ($tabla['calendario'] as $cuota) {
+                    DB::table('calendario_pagos')->insert([
+                        'boleta_id' => $nueva->id,
+                        'num_pago' => $cuota['num_pago'],
+                        'fecha_vencimiento' => $cuota['fecha_vencimiento_raw'],
+                        'monto' => $cuota['pago_requerido'],
+                        'estatus' => 'PE',
+                        'created_at' => $hoy,
+                        'updated_at' => $hoy,
+                    ]);
+
+                    BoletaPago::create([
+                        'boleta_id' => $nueva->id,
+                        'num_pago' => $cuota['num_pago'],
+                        'fecha_vencimiento' => $cuota['fecha_vencimiento_raw'],
+                        'saldo_inicial' => $cuota['saldo_inicial'],
+                        'importe' => $cuota['capital'],
+                        'comision' => $cuota['comision'],
+                        'total' => $cuota['pago_requerido'],
+                        'saldo_final' => $cuota['saldo_final'],
+                        'almacenaje' => $cuota['desglose']['almacenaje'],
+                        'administracion' => $cuota['desglose']['administracion'],
+                        'custodia' => $cuota['desglose']['custodia'],
+                        'interesdividido' => $cuota['desglose']['interesdividido'],
+                        'iva_interes' => $cuota['desglose']['iva_interes'],
+                        'estatus' => 'PE',
+                        'user_id' => $userId,
+                    ]);
+                }
+            } else {
+                $plazoDias = (int) $request->input('plazo_dias', 30);
+                $calc = $this->calculator->calcularTradicional($capital, $plazoDias, $hoy, null, $config);
+
+                $nueva = Boleta::create([
+                    'cliente_id' => $origen->cliente_id,
+                    'categoria_id' => $origen->categoria_id,
+                    'user_id' => $userId,
+                    'no_bolsa' => $origen->no_bolsa,
+                    'tipo_prestamo' => 'tradicional',
+                    'meses' => 1,
+                    'prestamo' => $capital,
+                    'prestamo_original' => $capital,
+                    'valor_comercial' => $calc['valor_comercial'],
+                    'p_interes' => $calc['p_interes'],
+                    'comision' => $calc['comision'],
+                    'iva_comision' => $calc['iva_comision'],
+                    'total_pagar' => $calc['total_pagar'],
+                    'fecha_boleta' => $hoy->format('Y-m-d'),
+                    'fecha_vencimiento' => $calc['fecha_vencimiento'],
+                    'estatus' => 'PE',
+                    'aceptar_pago_facil' => true,
+                ]);
+
+                $desglose = $calc['desglose'];
+                BoletaTradicional::create([
+                    'boleta_id' => $nueva->id,
+                    'refrendo' => 1,
+                    'fecha_vencimiento' => $calc['fecha_vencimiento'],
+                    'dias_reales' => $plazoDias,
+                    'capital' => $capital,
+                    'interes' => $calc['comision'],
+                    'almacenaje' => $desglose['almacenaje'],
+                    'administracion' => $desglose['administracion'],
+                    'custodia' => $desglose['custodia'],
+                    'interesdividido' => $desglose['interesdividido'],
+                    'iva_interes' => $desglose['iva_interes'],
+                    'estatus' => 'PE',
+                    'user_id' => $userId,
+                ]);
+            }
+
+            foreach ($origen->partidas as $p) {
+                $nueva->partidas()->create([
+                    'tipo' => $p->tipo,
+                    'subtipo' => $p->subtipo,
+                    'gramos_cantidad' => $p->gramos_cantidad,
+                    'costo_unitario' => $p->costo_unitario,
+                    'valor' => $p->valor,
+                    'descripcion' => $p->descripcion,
+                ]);
+            }
+
+            MovimientosCaja::create([
+                'caja_id' => $cajaId,
+                'boleta_id' => $nueva->id,
+                'user_id' => $userId,
+                'tipo' => 'SALIDA',
+                'categoria_flujo' => MovimientosCaja::CATEGORIA_PRESTAMO,
+                'monto' => $capital,
+                'observaciones' => "Nuevo folio copiado desde Boleta #{$origen->id}",
+            ]);
+
+            return response()->json([
+                'message' => "Folio copiado correctamente (#{$origen->id} → #{$nueva->id}).",
+                'boleta_origen_id' => $origen->id,
+                'boleta_nueva' => $nueva->load('partidas'),
+            ], 201);
+        });
+    }
+
+    /**
+     * Resumen unificado de comprobantes para reimpresión de tickets (SICAe2015: 02080107XX).
+     */
+    public function ticketResumen($id)
+    {
+        $boleta = Boleta::with(['cliente', 'partidas', 'categoria', 'reporteActivo'])->findOrFail($id);
+        $sucursal = SucursalConfig::first();
+        $ultimoPago = DB::table('pagos')
+            ->where('boleta_id', $boleta->id)
+            ->orderByDesc('id')
+            ->first();
+        $abonitos = DB::table('abonitos')
+            ->where('boleta_id', $boleta->id)
+            ->orderByDesc('id')
+            ->get();
+        $plazos = DB::table('boleta_plazos')
+            ->where('boleta_id', $boleta->id)
+            ->orderByDesc('id')
+            ->get();
+
+        return response()->json([
+            'sucursal' => $sucursal,
+            'boleta' => $boleta,
+            'ultimo_pago' => $ultimoPago,
+            'abonitos' => $abonitos,
+            'plazos' => $plazos,
+            'reporte_extravio' => $boleta->reporteActivo,
+        ]);
     }
 
     /**

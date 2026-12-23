@@ -8,6 +8,7 @@ use App\Models\BoletaTradicional;
 use App\Models\MovimientosCaja;
 use App\Models\NotaCredito;
 use App\Models\SucursalConfig;
+use App\Services\AbonitoService;
 use App\Services\FechaVencimientoService;
 use App\Services\FinancialCalculatorService;
 use App\Services\RecargoService;
@@ -89,11 +90,15 @@ class PagoController extends Controller
             }
 
             $totalCalculado = round($interes + $recargos + $costoReporte - $bonificacionNC, 2);
+            $aplicarAbonitos = (bool) $request->input('aplicar_abonitos', true);
+            $abonitoService = app(AbonitoService::class);
+            $abonitoAplicable = $aplicarAbonitos ? $abonitoService->calcularAplicable($boleta->id, $totalCalculado) : 0.00;
+            $efectivoRequerido = round(max(0, $totalCalculado - $abonitoAplicable), 2);
             $totalRecibido = round((float) $request->total_recibido, 2);
 
-            if ($totalRecibido < $totalCalculado) {
+            if ($totalRecibido < $efectivoRequerido) {
                 return response()->json([
-                    'message' => "El monto recibido (\${$totalRecibido}) es menor al total a pagar (\${$totalCalculado}).",
+                    'message' => "El monto recibido (\${$totalRecibido}) es menor al efectivo a pagar (\${$efectivoRequerido}).",
                 ], 422);
             }
 
@@ -106,17 +111,20 @@ class PagoController extends Controller
                 }
             }
 
-            MovimientosCaja::create([
-                'caja_id'       => $cajaId,
-                'boleta_id'     => $boleta->id,
-                'user_id'       => Auth::id(),
-                'tipo'          => 'ENTRADA',
-                'monto'         => $totalCalculado,
-                'denominacion'  => $denominaciones,
-                'observaciones' => 'Refrendo Préstamo Tradicional - Boleta #' . $boleta->id,
-            ]);
+            if ($efectivoRequerido > 0) {
+                MovimientosCaja::create([
+                    'caja_id'       => $cajaId,
+                    'boleta_id'     => $boleta->id,
+                    'user_id'       => Auth::id(),
+                    'tipo'          => 'ENTRADA',
+                    'monto'         => $efectivoRequerido,
+                    'denominacion'  => $denominaciones,
+                    'observaciones' => 'Refrendo Préstamo Tradicional - Boleta #' . $boleta->id
+                        . ($abonitoAplicable > 0 ? " (Abonito aplicado: \${$abonitoAplicable})" : ''),
+                ]);
+            }
 
-            DB::table('pagos')->insertGetId([
+            $pagoId = DB::table('pagos')->insertGetId([
                 'boleta_id'           => $boleta->id,
                 'no_pago'             => $tradicionalActual->refrendo,
                 'fecha'               => $hoy->format('Y-m-d'),
@@ -131,7 +139,7 @@ class PagoController extends Controller
                 'dias_vencidos'       => $diasVencidos,
                 'importe'             => $totalCalculado,
                 'user_id'             => Auth::id(),
-                'totalPagado'         => $totalCalculado,
+                'totalPagado'         => $efectivoRequerido,
                 'totalRecibido'       => $totalRecibido,
                 'tipoPrestamo'        => 'TR',
                 'caja_id'             => $cajaId,
@@ -139,6 +147,8 @@ class PagoController extends Controller
                 'created_at'          => $hoy,
                 'updated_at'          => $hoy,
             ]);
+
+            $abonitoAplicado = $abonitoService->aplicarAlPago($boleta->id, $pagoId, $totalCalculado, $aplicarAbonitos);
 
             if ($bonificacionNC > 0) {
                 NotaCredito::create([
@@ -211,8 +221,10 @@ class PagoController extends Controller
                     'cliente_id'        => $boleta->cliente->id,
                     'cliente_nombre'    => trim($boleta->cliente->nombre . ' ' . $boleta->cliente->apellido_paterno . ' ' . $boleta->cliente->apellido_materno),
                     'total_pagado'      => $totalCalculado,
+                    'abonito_aplicado'  => $abonitoAplicado,
+                    'efectivo_pagado'   => $efectivoRequerido,
                     'recibido'          => $totalRecibido,
-                    'cambio'            => round($totalRecibido - $totalCalculado, 2),
+                    'cambio'            => round($totalRecibido - $efectivoRequerido, 2),
                     'dias'              => $trad->dias_reales,
                     'no_bolsa'          => $boleta->no_bolsa,
                     'pago_facil'        => $pagoFacil,

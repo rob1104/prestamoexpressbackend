@@ -26,6 +26,7 @@ class ReporteFlujoCajaController extends Controller
             DB::table('movimientos_cajas')
                 ->whereDate('created_at', '<', $f1)
                 ->where('tipo', 'ENTRADA')
+                ->where('estatus', 'A')
                 ->where('caja_id', $cajaId)
                 ->whereNull('boleta_id')
                 ->sum('monto');
@@ -38,6 +39,7 @@ class ReporteFlujoCajaController extends Controller
             (float) DB::table('movimientos_cajas')
                 ->whereDate('created_at', '<', $f1)
                 ->where('tipo', 'SALIDA')
+                ->where('estatus', 'A')
                 ->where('caja_id', $cajaId)
                 ->whereNull('boleta_id')
                 ->sum('monto');
@@ -105,16 +107,19 @@ class ReporteFlujoCajaController extends Controller
             ->where('estatus', 'A')
             ->sum('importe');
 
-        // 2.4 OTROS MOVIMIENTOS
+        // 2.4 OTROS MOVIMIENTOS (separando Gastos Generales, Salidas de Caja y GxC como en SICAE2015)
         $otrosMov = DB::table('movimientos_cajas')
             ->whereBetween('created_at', [$f1, $f2])
             ->where('caja_id', $cajaId)
+            ->where('estatus', 'A')
             ->whereNull('boleta_id')
             ->selectRaw("
                 SUM(CASE WHEN tipo = 'ENTRADA' AND observaciones LIKE '%Fondo%' THEN monto ELSE 0 END) as entradas_fondo,
                 SUM(CASE WHEN tipo = 'ENTRADA' AND observaciones NOT LIKE '%Fondo%' THEN monto ELSE 0 END) as entradas_otros,
                 SUM(CASE WHEN tipo = 'SALIDA' AND observaciones LIKE 'Compra de Joyería%' THEN monto ELSE 0 END) as salidas_compras,
-                SUM(CASE WHEN tipo = 'SALIDA' AND observaciones NOT LIKE 'Compra de Joyería%' THEN monto ELSE 0 END) as salidas_otros
+                SUM(CASE WHEN tipo = 'SALIDA' AND observaciones NOT LIKE 'Compra de Joyería%' AND (categoria_flujo = 'GASTO_GENERAL' OR (categoria_flujo IS NULL AND flujo_concepto_id IS NOT NULL)) AND gasto_por_comprobar = 0 THEN monto ELSE 0 END) as gastos_generales,
+                SUM(CASE WHEN tipo = 'SALIDA' AND observaciones NOT LIKE 'Compra de Joyería%' AND (categoria_flujo = 'GASTO_GENERAL' OR (categoria_flujo IS NULL AND flujo_concepto_id IS NOT NULL)) AND gasto_por_comprobar = 1 THEN monto ELSE 0 END) as gastos_por_comprobar,
+                SUM(CASE WHEN tipo = 'SALIDA' AND observaciones NOT LIKE 'Compra de Joyería%' AND (categoria_flujo = 'SALIDA_CAJA' OR (categoria_flujo IS NULL AND flujo_concepto_id IS NULL)) THEN monto ELSE 0 END) as salidas_otros
             ")->first();
 
         // --- 3. MOVIMIENTOS DEL PERIODO (SALIDAS) ---
@@ -132,13 +137,19 @@ class ReporteFlujoCajaController extends Controller
             ->selectRaw('COALESCE(SUM(COALESCE(prestamo_original, prestamo)), 0) as total')
             ->value('total');
 
+        $abonitos_dia = (float) DB::table('abonitos')
+            ->whereBetween('created_at', [$f1, $f2])
+            ->where('caja_id', $cajaId)
+            ->where('estatus', '!=', 'CA')
+            ->sum('monto');
+
         // CALCULO TOTALES
         $total_pagos_entradas = ($pagos_entradas->pagos ?? 0) + ($pagos_entradas->recargos ?? 0) - $pagos_nc;
         $total_trad_entradas = ($trad_refrendos->comision ?? 0) + ($trad_refrendos->recargos ?? 0) +
                                ($trad_liquidaciones->capital ?? 0) + ($trad_liquidaciones->comision ?? 0) + ($trad_liquidaciones->recargos ?? 0) - $trad_nc;
 
-        $total_entradas = $total_pagos_entradas + $total_trad_entradas + $ventas_elec + $ventas_oro + ($otrosMov->entradas_otros ?? 0);
-        $total_salidas = $salidas_pagos + $salidas_trad + ($otrosMov->salidas_otros ?? 0) + ($otrosMov->salidas_compras ?? 0);
+        $total_entradas = $total_pagos_entradas + $total_trad_entradas + $ventas_elec + $ventas_oro + ($otrosMov->entradas_otros ?? 0) + $abonitos_dia;
+        $total_salidas = $salidas_pagos + $salidas_trad + ($otrosMov->gastos_generales ?? 0) + ($otrosMov->salidas_otros ?? 0) + ($otrosMov->salidas_compras ?? 0);
 
         return response()->json([
             'config' => [
@@ -199,7 +210,7 @@ class ReporteFlujoCajaController extends Controller
                     'aportaciones_cajas' => 0,
                     'notas_extravio' => 0,
                     'entradas_caja' => $otrosMov->entradas_otros ?? 0,
-                    'abonitos' => 0
+                    'abonitos' => $abonitos_dia
                 ],
                 'total_general' => $total_entradas
             ],
@@ -217,9 +228,10 @@ class ReporteFlujoCajaController extends Controller
                 'otros' => [
                     'compra_dolares' => 0,
                     'retiros_cajas' => 0,
-                    'gastos_generales' => 0,
-                    'salidas_caja' => $otrosMov->salidas_otros ?? 0,
-                    'compra_oro_plata' => $otrosMov->salidas_compras ?? 0,
+                    'gastos_generales' => (float) ($otrosMov->gastos_generales ?? 0),
+                    'gastos_por_comprobar' => (float) ($otrosMov->gastos_por_comprobar ?? 0),
+                    'salidas_caja' => (float) ($otrosMov->salidas_otros ?? 0),
+                    'compra_oro_plata' => (float) ($otrosMov->salidas_compras ?? 0),
                     'depositos_vouchers' => 0
                 ],
                 'total_general' => $total_salidas

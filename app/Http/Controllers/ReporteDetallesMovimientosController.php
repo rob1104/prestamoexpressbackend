@@ -129,8 +129,8 @@ class ReporteDetallesMovimientosController extends Controller
             $q = DB::table('movimientos_cajas')
                 ->whereBetween('created_at', [$fechaInicio, $fechaFin])
                 ->where('tipo', 'ENTRADA')
-                ->whereNull('boleta_id')
-                ->whereNull('referencia_id');
+                ->where('estatus', 'A')
+                ->whereNull('boleta_id');
             if ($caja !== 'Todas') $q->where('caja_id', $caja);
 
             $res = $q->select(DB::raw('DATE(created_at) as fecha'), 'monto', 'id as recibo', 'observaciones')->get();
@@ -143,13 +143,14 @@ class ReporteDetallesMovimientosController extends Controller
             $q = DB::table('movimientos_cajas')
                 ->whereBetween('created_at', [$fechaInicio, $fechaFin])
                 ->where('tipo', 'SALIDA')
-                ->whereNull('boleta_id')
-                ->whereNull('referencia_id');
+                ->where('estatus', 'A')
+                ->whereNull('boleta_id');
             if ($caja !== 'Todas') $q->where('caja_id', $caja);
 
-            $res = $q->select(DB::raw('DATE(created_at) as fecha'), 'monto', 'id as recibo', 'observaciones')->get();
+            $res = $q->select(DB::raw('DATE(created_at) as fecha'), 'monto', 'id as recibo', 'observaciones', 'categoria_flujo')->get();
             foreach($res as $r) {
-                $movimientos->push(['fecha' => $r->fecha, 'concepto' => 'SALIDAS / GASTOS DE CAJA ' . ($r->observaciones ? "({$r->observaciones})" : ""), 'recibo' => $r->recibo, 'tipo' => 'SALIDA', 'monto' => $r->monto]);
+                $etiqueta = ($r->categoria_flujo === 'GASTO_GENERAL') ? 'GASTOS GENERALES ' : 'SALIDAS DE CAJA ';
+                $movimientos->push(['fecha' => $r->fecha, 'concepto' => $etiqueta . ($r->observaciones ? "({$r->observaciones})" : ""), 'recibo' => $r->recibo, 'tipo' => 'SALIDA', 'monto' => $r->monto]);
             }
         }
 

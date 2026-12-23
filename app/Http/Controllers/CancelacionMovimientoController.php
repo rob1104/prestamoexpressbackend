@@ -7,6 +7,7 @@ use App\Models\Abonito;
 use App\Models\Boleta;
 use App\Models\BoletaPago;
 use App\Models\BoletaTradicional;
+use App\Models\CierreDiario;
 use App\Models\MovimientosCaja;
 use App\Models\NotaCredito;
 use App\Models\Pago;
@@ -43,6 +44,14 @@ class CancelacionMovimientoController extends Controller
 
             if ($pago->estatus === 'C') {
                 return response()->json(['message' => 'Este movimiento ya fue cancelado previamente.'], 422);
+            }
+
+            // Regla SICAE2015: no permitir cancelar movimientos de días ya cerrados
+            $diaCerrado = CierreDiario::whereDate('fecha_cierre', $pago->fecha)->exists();
+            if ($diaCerrado) {
+                return response()->json([
+                    'message' => 'No se puede cancelar un movimiento de un día ya cerrado. Regrese el cierre primero si es necesario.',
+                ], 422);
             }
 
             $boleta = Boleta::where('id', $pago->boleta_id)->lockForUpdate()->firstOrFail();
@@ -116,35 +125,86 @@ class CancelacionMovimientoController extends Controller
                 }
             } elseif ($tipo === TipoMovimientoPago::LIQUIDACION) {
                 $boleta->update(['estatus' => 'PE']);
-                $ultimoTrad = BoletaTradicional::where('boleta_id', $boleta->id)->latest('id')->first();
-                if ($ultimoTrad) {
-                    $ultimoTrad->update(['estatus' => 'PE']);
+                if ($boleta->tipo_prestamo === 'pagos') {
+                    // Reversión de Liquidación Anticipada (LA) en Plan Pagos
+                    DB::table('calendario_pagos')
+                        ->where('boleta_id', $boleta->id)
+                        ->where('estatus', 'PA')
+                        ->whereDate('fecha_pago', $pago->fecha)
+                        ->update([
+                            'estatus' => 'PE',
+                            'fecha_pago' => null,
+                            'updated_at' => $hoy,
+                        ]);
+
+                    BoletaPago::where('boleta_id', $boleta->id)
+                        ->where('estatus', 'PA')
+                        ->whereDate('fecha_pago', $pago->fecha)
+                        ->update([
+                            'estatus' => 'PE',
+                            'fecha_pago' => null,
+                            'updated_at' => $hoy,
+                        ]);
+                } else {
+                    $ultimoTrad = BoletaTradicional::where('boleta_id', $boleta->id)->latest('id')->first();
+                    if ($ultimoTrad) {
+                        $ultimoTrad->update(['estatus' => 'PE']);
+                    }
                 }
             } elseif ($tipo === TipoMovimientoPago::ABONO_CAPITAL) {
-                BoletaTradicional::where('boleta_id', $boleta->id)
-                    ->where('refrendo', '>', $pago->no_pago)
-                    ->where('estatus', 'PE')
-                    ->update([
-                        'estatus' => 'CA',
-                        'user_cancel_id' => Auth::id(),
-                        'fecha_cancelacion' => $hoy,
-                        'motivo_cancelacion' => $motivo,
-                    ]);
+                if ($boleta->tipo_prestamo === 'pagos') {
+                    // Reversión de Abono a Capital (AC) en Plan Pagos
+                    $numPagosAC = BoletaPago::where('boleta_id', $boleta->id)
+                        ->where('estatus', 'AC')
+                        ->whereDate('fecha_pago', $pago->fecha)
+                        ->pluck('num_pago')
+                        ->all();
 
-                $periodoAnterior = BoletaTradicional::where('boleta_id', $boleta->id)
-                    ->where('refrendo', $pago->no_pago)
-                    ->latest('id')
-                    ->first();
+                    if (!empty($numPagosAC)) {
+                        BoletaPago::where('boleta_id', $boleta->id)
+                            ->whereIn('num_pago', $numPagosAC)
+                            ->update([
+                                'estatus' => 'PE',
+                                'fecha_pago' => null,
+                                'updated_at' => $hoy,
+                            ]);
 
-                if ($periodoAnterior) {
-                    $periodoAnterior->update(['estatus' => 'PE']);
-                    $boleta->update([
-                        'estatus' => 'PE',
-                        'prestamo' => $periodoAnterior->capital,
-                        'comision' => $periodoAnterior->interes,
-                        'total_pagar' => round((float) $periodoAnterior->capital + (float) $periodoAnterior->interes, 2),
-                        'fecha_vencimiento' => $periodoAnterior->fecha_vencimiento,
-                    ]);
+                        DB::table('calendario_pagos')
+                            ->where('boleta_id', $boleta->id)
+                            ->whereIn('num_pago', $numPagosAC)
+                            ->update([
+                                'estatus' => 'PE',
+                                'fecha_pago' => null,
+                                'updated_at' => $hoy,
+                            ]);
+                    }
+                    $boleta->update(['estatus' => 'PE']);
+                } else {
+                    BoletaTradicional::where('boleta_id', $boleta->id)
+                        ->where('refrendo', '>', $pago->no_pago)
+                        ->where('estatus', 'PE')
+                        ->update([
+                            'estatus' => 'CA',
+                            'user_cancel_id' => Auth::id(),
+                            'fecha_cancelacion' => $hoy,
+                            'motivo_cancelacion' => $motivo,
+                        ]);
+
+                    $periodoAnterior = BoletaTradicional::where('boleta_id', $boleta->id)
+                        ->where('refrendo', $pago->no_pago)
+                        ->latest('id')
+                        ->first();
+
+                    if ($periodoAnterior) {
+                        $periodoAnterior->update(['estatus' => 'PE']);
+                        $boleta->update([
+                            'estatus' => 'PE',
+                            'prestamo' => $periodoAnterior->capital,
+                            'comision' => $periodoAnterior->interes,
+                            'total_pagar' => round((float) $periodoAnterior->capital + (float) $periodoAnterior->interes, 2),
+                            'fecha_vencimiento' => $periodoAnterior->fecha_vencimiento,
+                        ]);
+                    }
                 }
             } elseif ($tipo === TipoMovimientoPago::PAGO_CUOTA) {
                 // Revertir cuotas pagadas en la fecha de este pago (o hasta num_pago)

@@ -45,13 +45,15 @@ class MovimientoCajaController extends Controller
             }
 
             $movimiento = MovimientosCaja::create([
-                'caja_id'      => 1, // Caja Número: 1
-                'boleta_id'    => $boletaId,
-                'user_id'      => Auth::id(), // ID del cajero
-                'tipo'         => 'SALIDA',   // Salida por préstamo
-                'monto'        => $request->total_efectivo,
-                'denominacion' => $request->desglose, // JSON de billetes y monedas
-                'observaciones'=> $observaciones
+                'caja_id'         => 1, // Caja Número: 1
+                'boleta_id'       => $boletaId,
+                'user_id'         => Auth::id(), // ID del cajero
+                'tipo'            => 'SALIDA',   // Salida por préstamo
+                'categoria_flujo' => MovimientosCaja::CATEGORIA_PRESTAMO,
+                'estatus'         => MovimientosCaja::ESTATUS_ACTIVO,
+                'monto'           => $request->total_efectivo,
+                'denominacion'    => $request->desglose, // JSON de billetes y monedas
+                'observaciones'   => $observaciones
             ]);
 
             return response()->json([

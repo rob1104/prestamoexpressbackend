@@ -78,7 +78,14 @@ test('procesarCierreDia suma correctamente los pagos y ventas', function () {
     $ayer = Carbon::now()->subDay()->startOfDay();
     
     $caja = \App\Models\Caja::factory()->create(['id' => 1]);
-    $boleta = \App\Models\Boleta::factory()->create(['id' => 1, 'user_id' => 1]);
+    $boleta = \App\Models\Boleta::factory()->create([
+        'id' => 1,
+        'user_id' => 1,
+        'fecha_boleta' => $ayer->format('Y-m-d'),
+        'prestamo' => 1000,
+        'prestamo_original' => 1000,
+        'estatus' => 'PE',
+    ]);
     
     // Crear un pago de préstamo nuevo (tipo_movimiento = 1)
     DB::table('pagos')->insert([

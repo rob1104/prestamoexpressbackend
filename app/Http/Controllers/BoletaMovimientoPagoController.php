@@ -6,6 +6,8 @@ use App\Enums\TipoMovimientoPago;
 use App\Models\Boleta;
 use App\Models\BoletaPago;
 use App\Models\MovimientosCaja;
+use App\Models\SucursalConfig;
+use App\Services\AbonitoService;
 use App\Services\FechaVencimientoService;
 use App\Services\RecargoService;
 use Illuminate\Http\Request;
@@ -106,13 +108,25 @@ class BoletaMovimientoPagoController extends Controller
                     ? max(0, round((float) $request->recargos, 2))
                     : (float) $recargosCalculados;
 
+                // Cargo de reporte de extravío en Plan Pagos (PN) si aplica y aún no fue pagado (SICAE2015)
+                $costoReporte = 0.00;
+                if ($boleta->reporteActivo && !$boleta->reporteActivo->pagado) {
+                    $config = SucursalConfig::first();
+                    $costoReporte = (float) ($config->costo_reporte_extravio ?? 0);
+                }
+
                 $subtotalCuotas = bcadd($capitalTotal, $interesTotal, 2);
-                $totalCalculado = round((float) $subtotalCuotas + $recargosFinal, 2);
+                $totalCalculado = round((float) $subtotalCuotas + $recargosFinal + $costoReporte, 2);
+
+                $aplicarAbonitos = (bool) $request->input('aplicar_abonitos', true);
+                $abonitoService = app(AbonitoService::class);
+                $abonitoAplicable = $aplicarAbonitos ? $abonitoService->calcularAplicable($boleta->id, $totalCalculado) : 0.00;
+                $efectivoRequerido = round(max(0, $totalCalculado - $abonitoAplicable), 2);
                 $totalRecibido = round((float) $request->total_recibido, 2);
 
-                if ($totalRecibido < $totalCalculado) {
+                if ($totalRecibido < $efectivoRequerido) {
                     return response()->json([
-                        'message' => "El monto recibido (\${$totalRecibido}) es menor al total a pagar (\${$totalCalculado}).",
+                        'message' => "El monto recibido (\${$totalRecibido}) es menor al efectivo a pagar (\${$efectivoRequerido}).",
                     ], 422);
                 }
 
@@ -151,15 +165,19 @@ class BoletaMovimientoPagoController extends Controller
                     }
                 }
 
-                $movimientoCaja = MovimientosCaja::create([
-                    'caja_id'       => $cajaId,
-                    'boleta_id'     => $boleta->id,
-                    'user_id'       => $userId,
-                    'tipo'          => 'ENTRADA',
-                    'monto'         => $totalCalculado,
-                    'denominacion'  => $denominaciones,
-                    'observaciones' => 'Pago Cuota(s) #' . implode(',', $numPagos) . ' Plan Pagos - Boleta #' . $boleta->id,
-                ]);
+                $movimientoCaja = null;
+                if ($efectivoRequerido > 0) {
+                    $movimientoCaja = MovimientosCaja::create([
+                        'caja_id'       => $cajaId,
+                        'boleta_id'     => $boleta->id,
+                        'user_id'       => $userId,
+                        'tipo'          => 'ENTRADA',
+                        'monto'         => $efectivoRequerido,
+                        'denominacion'  => $denominaciones,
+                        'observaciones' => 'Pago Cuota(s) #' . implode(',', $numPagos) . ' Plan Pagos - Boleta #' . $boleta->id
+                            . ($abonitoAplicable > 0 ? " (Abonito aplicado: \${$abonitoAplicable})" : ''),
+                    ]);
+                }
 
                 // Registrar pago contable con TipoMovimientoPago::PAGO_CUOTA y capital real
                 $pagoId = DB::table('pagos')->insertGetId([
@@ -176,7 +194,7 @@ class BoletaMovimientoPagoController extends Controller
                     'recargoscorridos'    => 0,
                     'dias_vencidos'       => $maxDiasVencidos,
                     'importe'             => $totalCalculado,
-                    'totalPagado'         => $totalCalculado,
+                    'totalPagado'         => $efectivoRequerido,
                     'totalRecibido'       => $totalRecibido,
                     'tipoPrestamo'        => 'PG',
                     'user_id'             => $userId,
@@ -185,6 +203,12 @@ class BoletaMovimientoPagoController extends Controller
                     'created_at'          => $hoy,
                     'updated_at'          => $hoy,
                 ]);
+
+                $abonitoAplicado = $abonitoService->aplicarAlPago($boleta->id, $pagoId, $totalCalculado, $aplicarAbonitos);
+
+                if ($costoReporte > 0 && $boleta->reporteActivo) {
+                    $boleta->reporteActivo->update(['pagado' => true]);
+                }
 
                 $pendientes = DB::table('calendario_pagos')
                     ->where('boleta_id', $boleta->id)
@@ -199,8 +223,11 @@ class BoletaMovimientoPagoController extends Controller
                     'status'             => 'success',
                     'message'            => 'Pago registrado correctamente',
                     'pago_id'            => $pagoId,
-                    'movimiento_caja_id' => $movimientoCaja->id,
+                    'movimiento_caja_id' => $movimientoCaja?->id,
                     'total_pagado'       => $totalCalculado,
+                    'abonito_aplicado'   => $abonitoAplicado,
+                    'efectivo_pagado'    => $efectivoRequerido,
+                    'costo_reporte'      => $costoReporte,
                     'capital_pagado'     => (float) $capitalTotal,
                     'interes_pagado'     => (float) $interesTotal,
                     'recargos'           => $recargosFinal,

@@ -757,7 +757,21 @@ class ReportesController extends Controller
         
         $gastos = \App\Models\MovimientosCaja::with('conceptoFlujo')
             ->where('tipo', 'SALIDA')
-            ->whereNotNull('flujo_concepto_id')
+            ->where('estatus', \App\Models\MovimientosCaja::ESTATUS_ACTIVO)
+            ->where('pagado', false)
+            ->where('es_pago_relacionado', false)
+            ->whereNull('boleta_id')
+            ->where(function ($q) {
+                $q->where('categoria_flujo', \App\Models\MovimientosCaja::CATEGORIA_GASTO_GENERAL)
+                    ->orWhere(function ($q2) {
+                        $q2->whereNull('categoria_flujo')->whereNotNull('flujo_concepto_id');
+                    });
+            })
+            ->where(function ($q) {
+                // Regla SICAE2015: NoConcepto = 35 (Cartera Sistema Anterior) se excluye de Gastos Pendientes
+                $q->whereNull('flujo_concepto_id')
+                    ->orWhere('flujo_concepto_id', '!=', 35);
+            })
             ->where('created_at', '<=', $fechaCorte)
             ->orderBy('created_at', 'asc')
             ->get();

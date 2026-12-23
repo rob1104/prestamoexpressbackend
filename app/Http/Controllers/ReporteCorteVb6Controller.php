@@ -53,15 +53,28 @@ class ReporteCorteVb6Controller extends Controller
             ->leftJoin('users as u', 'm.user_id', '=', 'u.id')
             ->whereBetween('m.created_at', [$fechaInicio, $fechaFin])
             ->where('m.tipo', $meta['tipo_caja'])
+            ->where('m.estatus', 'A')
             ->whereNull('m.boleta_id')
             ->where('m.monto', '>', 0);
 
         if ($tipo === 'gastos_generales') {
-            $query->whereNotNull('m.flujo_concepto_id');
+            $query->where(function ($q) {
+                $q->where('m.categoria_flujo', 'GASTO_GENERAL')
+                    ->orWhere(function ($q2) {
+                        $q2->whereNull('m.categoria_flujo')->whereNotNull('m.flujo_concepto_id');
+                    });
+            });
         } elseif ($tipo === 'salidas_caja') {
             $query->where(function ($q) {
-                $q->whereNull('m.flujo_concepto_id')
-                    ->orWhereNotNull('m.flujo_concepto_id');
+                $q->where('m.categoria_flujo', 'SALIDA_CAJA')
+                    ->orWhere(function ($q2) {
+                        $q2->whereNull('m.categoria_flujo')->whereNull('m.flujo_concepto_id');
+                    });
+            });
+        } elseif ($tipo === 'entradas_caja') {
+            $query->where(function ($q) {
+                $q->where('m.categoria_flujo', 'ENTRADA_CAJA')
+                    ->orWhereNull('m.categoria_flujo');
             });
         }
 
@@ -108,20 +121,22 @@ class ReporteCorteVb6Controller extends Controller
         $query = DB::table('movimientos_cajas as m')
             ->leftJoin('flujo_conceptos as c', 'm.flujo_concepto_id', '=', 'c.id')
             ->where('m.tipo', 'ENTRADA')
+            ->where('m.estatus', 'A')
+            ->where('m.es_pago_relacionado', 0)
             ->whereNull('m.boleta_id')
             ->where('m.monto', '>', 0)
             ->where(function ($q) {
                 $q->where('c.nombre', 'LIKE', '%PRESTAMO%')
-                    ->orWhere('m.observaciones', 'LIKE', '%PRESTAMO%')
-                    ->orWhere('m.es_pago_relacionado', 1);
+                    ->orWhere('m.observaciones', 'LIKE', '%PRESTAMO%');
             });
 
-        // Regla SICAe2015: en PAGADOS filtra rango de fechas; en NO PAGADOS muestra todos los pendientes hasta f2
+        // Regla SICAe2015: en PAGADOS filtra rango de fechas y pagado=1; en NO PAGADOS muestra todos los pendientes hasta f2
         if ($estatus === 'PAGADOS') {
             $query->whereBetween('m.created_at', [$f1 . ' 00:00:00', $f2 . ' 23:59:59'])
-                ->where('m.es_pago_relacionado', 1);
+                ->where('m.pagado', 1);
         } else {
-            $query->where('m.created_at', '<=', $f2 . ' 23:59:59');
+            $query->where('m.created_at', '<=', $f2 . ' 23:59:59')
+                ->where('m.pagado', 0);
         }
 
         $filas = $query->select(

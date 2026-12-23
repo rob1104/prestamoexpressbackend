@@ -30,6 +30,8 @@ use App\Http\Controllers\VentaElectronicosController;
 use App\Http\Controllers\VentaJoyeriaController;
 use App\Http\Controllers\DatabaseAdminController;
 use App\Http\Controllers\DiaFestivoController;
+use App\Http\Controllers\AutorizacionSupervisorController;
+use App\Http\Controllers\CarteraAjusteController;
 use App\Http\Controllers\FlujoConceptoController;
 use App\Http\Controllers\AdjudicacionController;
 use App\Http\Controllers\ArqueoCajaController;
@@ -103,7 +105,12 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::post('/', [AbonitoController::class, 'store'])->middleware('cierre.diario');
         Route::post('/{id}/cancelar', [AbonitoController::class, 'cancelar'])
             ->middleware('role_or_permission:Administrador|editar boletas|realizar movimientos caja');
+        Route::post('/{id}/revertir', [AbonitoController::class, 'revertir'])
+            ->middleware('role_or_permission:Administrador|editar boletas');
     });
+
+    // Autorización de Supervisor en ventanilla (SICAe2015: 9901.frm)
+    Route::post('/auth/autorizar-supervisor', [AutorizacionSupervisorController::class, 'autorizar']);
 
     Route::prefix('/users')->middleware('role_or_permission:Administrador|ver usuarios|crear usuarios|editar usuarios|borrar usuarios')->group(function () {
         Route::get('/', [UserController::class, 'index'])->name('users.index');
@@ -182,6 +189,11 @@ Route::middleware(['auth:sanctum'])->group(function () {
         ->middleware('cierre.diario');
     Route::post('/boletas/{id}/cancelar', [BoletaController::class, 'cancelar'])
         ->middleware('role_or_permission:Administrador|cancelar boletas|eliminar boletas');
+    Route::post('/boletas/{id}/copiar', [BoletaController::class, 'copiar'])
+        ->middleware(['cierre.diario', 'role_or_permission:Administrador|crear boletas']);
+    Route::get('/boletas/{id}/ticket-resumen', [BoletaController::class, 'ticketResumen']);
+    Route::post('/adjudicaciones/{boletaId}/recuperar-prestamo', [AdjudicacionController::class, 'recuperarComoPrestamo'])
+        ->middleware(['cierre.diario', 'role_or_permission:Administrador|editar boletas']);
     Route::get('/boletas', [BoletaController::class, 'index'])->name('boletas.index');
     Route::get('/boletas/{id}/pdf', [BoletaController::class, 'downloadPdf'])->name('boletas.pdf');
     Route::get('/boletas/{id}/detalles', [BoletaController::class, 'detalles']);
@@ -199,6 +211,12 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::post('/movimientos/abono-capital-pagos', [PlanPagosEspecialController::class, 'abonoCapitalPagos'])
         ->middleware('cierre.diario');
     Route::post('/movimientos/cambiate-tradicional', [PlanPagosEspecialController::class, 'cambiateTradicional'])
+        ->middleware('cierre.diario');
+    Route::post('/movimientos/reestructuracion', [PlanPagosEspecialController::class, 'reestructuracion'])
+        ->middleware('cierre.diario');
+    Route::post('/movimientos/cambio-plan', [PlanPagosEspecialController::class, 'cambioPlan'])
+        ->middleware('cierre.diario');
+    Route::post('/movimientos/cambiate-pagos', [PlanPagosEspecialController::class, 'cambiatePagos'])
         ->middleware('cierre.diario');
 
     Route::get('cierre-diario/status', [CierreDiarioController::class, 'status'])->name('cierre-diario.status');
@@ -239,13 +257,29 @@ Route::middleware(['auth:sanctum'])->group(function () {
 
     Route::get('/caja/conceptos', [FlujoCajaController::class, 'getConceptos']);
     Route::get('/caja/movimientos', [FlujoCajaController::class, 'historial']);
+    Route::get('/caja/pendientes', [FlujoCajaController::class, 'pendientes']);
     Route::get('/caja/inventario', [FlujoCajaController::class, 'inventarioCaja']);
     Route::apiResource('/flujo-conceptos', FlujoConceptoController::class)
         ->middleware('role_or_permission:Administrador|gestionar conceptos flujo');
+
+    // Ajustes globales de migración de Cartera (ESTRICTAMENTE solo Administrador)
+    Route::prefix('/config/cartera-ajustes')->middleware('role:Administrador')->group(function () {
+        Route::get('/', [CarteraAjusteController::class, 'show']);
+        Route::put('/', [CarteraAjusteController::class, 'update']);
+        Route::post('/bloqueo', [CarteraAjusteController::class, 'toggleBloqueo']);
+    });
     Route::post('/caja/entrada-manual', [FlujoCajaController::class, 'registrarEntrada'])
         ->middleware(['cierre.diario', 'role_or_permission:Administrador|realizar movimientos caja']);
     Route::post('/caja/salida-manual', [FlujoCajaController::class, 'registrarSalida'])
         ->middleware(['cierre.diario', 'role_or_permission:Administrador|realizar movimientos caja']);
+    Route::post('/caja/movimiento/{id}/cancelar', [FlujoCajaController::class, 'cancelar'])
+        ->middleware(['cierre.diario', 'role_or_permission:Administrador|realizar movimientos caja']);
+    Route::post('/caja/movimiento/{id}/comprobar-gxc', [FlujoCajaController::class, 'comprobarGxc'])
+        ->middleware(['cierre.diario', 'role_or_permission:Administrador|realizar movimientos caja']);
+    Route::get('/caja/arqueo/resumen', [ArqueoCajaController::class, 'resumen'])
+        ->middleware('role_or_permission:Administrador|realizar movimientos caja|ver caja');
+    Route::get('/caja/arqueos', [ArqueoCajaController::class, 'index'])
+        ->middleware('role_or_permission:Administrador|realizar movimientos caja|ver caja');
     Route::post('/caja/arqueo', [ArqueoCajaController::class, 'store'])
         ->middleware('role_or_permission:Administrador|realizar movimientos caja|ver caja');
     Route::get('/caja/movimiento/{id}/ticket-url', [FlujoCajaController::class, 'ticketUrlFirmada']);
